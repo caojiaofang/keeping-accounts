@@ -21,6 +21,13 @@
       }
     },
     {
+      "path": "pages/category-entries/index",
+      "style": {
+        "navigationBarTitleText": "分类明细",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
       "path": "pages/books/index",
       "style": {
         "navigationBarTitleText": "我的账本",

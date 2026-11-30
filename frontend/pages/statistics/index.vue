@@ -26,7 +26,7 @@ const total = computed(() => entries.value.reduce((sum, entry) => sum + entry.am
 const ranking = computed(() => {
   const amounts = new Map<string, number>()
   entries.value.forEach(entry => amounts.set(entry.categoryId, (amounts.get(entry.categoryId) || 0) + entry.amount))
-  return [...amounts].sort((a, b) => b[1] - a[1]).map(([id, amount], index) => ({ category: store.categoryOf(id), amount, percent: total.value ? Math.round(amount / total.value * 1000) / 10 : 0, color: palette[index % palette.length] }))
+  return [...amounts].sort((a, b) => b[1] - a[1]).map(([categoryId, amount], index) => ({ categoryId, category: store.categoryOf(categoryId), amount, percent: total.value ? Math.round(amount / total.value * 1000) / 10 : 0, color: palette[index % palette.length] }))
 })
 const segments = computed(() => ranking.value.map(item => ({ value: item.amount, color: item.color })))
 const activeDays = computed(() => new Set(entries.value.map(entry => entry.date)).size)
@@ -47,6 +47,9 @@ const trend = computed(() => {
 const trendMax = computed(() => Math.max(...trend.value.map(day => day.amount), 100))
 function stepMonth(delta: number) { store.selectedMonth = shiftMonth(store.selectedMonth, delta) }
 function openChat() { uni.navigateTo({ url: `/pages/assistant/index?mode=chat&month=${store.selectedMonth}` }) }
+function openCategory(categoryId: string) {
+  uni.navigateTo({ url: `/pages/category-entries/index?bookId=${encodeURIComponent(store.activeBookId)}&month=${store.selectedMonth}&type=${type.value}&categoryId=${encodeURIComponent(categoryId)}` })
+}
 </script>
 
 <template>
@@ -59,7 +62,7 @@ function openChat() { uni.navigateTo({ url: `/pages/assistant/index?mode=chat&mo
     <view class="analysis-panel panel">
       <view class="analysis-heading"><text class="section-title">{{ type === 'expense' ? '钱都花在哪儿了' : '每一份努力的收获' }}</text><text class="small muted">{{ entries.length }} 笔{{ type === 'expense' ? '支出' : '收入' }}</text></view>
       <DonutChart :segments="segments"><text class="donut-caption">本月{{ type === 'expense' ? '支出' : '收入' }}</text><text class="donut-total number">{{ money(total) }}</text><text class="donut-currency">人民币 / 元</text></DonutChart>
-      <view class="chart-legend"><view v-for="item in ranking.slice(0, 4)" :key="item.category.id" class="legend-item"><view class="legend-dot" :style="{ background: item.color }" /><text>{{ item.category.name }}</text></view><text v-if="!ranking.length" class="small muted">本月暂无{{ type === 'expense' ? '支出' : '收入' }}记录</text></view>
+      <view class="chart-legend"><view v-for="item in ranking.slice(0, 4)" :key="item.categoryId" class="legend-item"><view class="legend-dot" :style="{ background: item.color }" /><text>{{ item.category.name }}</text></view><text v-if="!ranking.length" class="small muted">本月暂无{{ type === 'expense' ? '支出' : '收入' }}记录</text></view>
       <view class="analysis-metrics"><view><text class="metric-value number">{{ money(dailyAverage) }}</text><text class="metric-caption">日均{{ type === 'expense' ? '支出' : '收入' }}</text></view><view class="analysis-divider" /><view><text class="metric-value number">{{ activeDays }}<text class="metric-unit"> 天</text></text><text class="metric-caption">有记录的日子</text></view></view>
     </view>
 
@@ -68,7 +71,21 @@ function openChat() { uni.navigateTo({ url: `/pages/assistant/index?mode=chat&mo
     <view class="trend-panel panel"><view class="trend-top"><text class="small muted">{{ type === 'expense' ? '支出' : '收入' }}金额（元）</text><view class="row"><view class="legend-dot" :style="{ background: type === 'expense' ? '#82aa91' : '#c5a172' }" /><text class="small muted">{{ type === 'expense' ? '支出' : '收入' }}</text></view></view><view class="bars"><view v-for="day in trend" :key="day.date" class="bar-column"><text v-if="day.amount" class="bar-value number">{{ money(day.amount, 0) }}</text><view class="bar-space"><view class="bar" :class="{ 'income-bar': type === 'income' }" :style="{ height: `${Math.max(day.amount / trendMax * 100, 2)}%` }" /></view><text class="bar-label number">{{ day.label }}</text></view></view></view>
 
     <view class="section-head"><text class="section-title">分类排行</text><text class="small muted">按金额排序</text></view>
-    <view class="ranking-panel panel"><view v-for="(item, index) in ranking" :key="item.category.id" class="ranking-row"><text class="rank-index number">{{ String(index + 1).padStart(2, '0') }}</text><view class="rank-icon" :style="{ background: item.category.color }"><AppIcon :name="item.category.icon" :size="34" /></view><view class="rank-main"><view class="between"><view><text class="rank-name">{{ item.category.name }}</text><text class="rank-percent number">{{ item.percent }}%</text></view><text class="rank-amount number">{{ money(item.amount) }}</text></view><view class="rank-track"><view :style="{ width: `${item.percent}%`, background: item.color }" /></view></view></view><view v-if="!ranking.length" class="empty"><text>记下一笔，看看收支的分布</text></view></view>
+    <view class="ranking-panel panel">
+      <button v-for="(item, index) in ranking" :key="item.categoryId" class="ranking-row" :aria-label="`查看${item.category.name}明细`" @tap="openCategory(item.categoryId)">
+        <text class="rank-index number">{{ String(index + 1).padStart(2, '0') }}</text>
+        <view class="rank-icon" :style="{ background: item.category.color }"><AppIcon :name="item.category.icon" :size="34" /></view>
+        <view class="rank-main">
+          <view class="between rank-summary">
+            <view><text class="rank-name">{{ item.category.name }}</text><text class="rank-percent number">{{ item.percent }}%</text></view>
+            <text class="rank-amount number">{{ money(item.amount) }}</text>
+          </view>
+          <view class="rank-track"><view :style="{ width: `${item.percent}%`, background: item.color }" /></view>
+        </view>
+        <view class="rank-chevron"><AppIcon name="chevron" :size="23" /></view>
+      </button>
+      <view v-if="!ranking.length" class="empty"><text>记下一笔，看看收支的分布</text></view>
+    </view>
     <view class="footnote">每一笔，都让生活更有数</view>
     <BottomNav active="statistics" />
   </view>
@@ -113,14 +130,16 @@ function openChat() { uni.navigateTo({ url: `/pages/assistant/index?mode=chat&mo
 .bar-label { color: #97a298; font-size: 20rpx; margin-top: 15rpx; }
 .bar-value { position: absolute; top: 0; font-size: 17rpx; color: #708979; }
 .ranking-panel { padding: 0 27rpx; }
-.ranking-row { display: flex; align-items: center; gap: 17rpx; padding: 26rpx 0; border-bottom: 1rpx solid #f0f3ef; }
-.ranking-row:last-child { border: 0; }
-.rank-index { font-size: 22rpx; color: #a4b0a7; width: 30rpx; }
-.rank-icon { width: 63rpx; height: 63rpx; display: flex; align-items: center; justify-content: center; border-radius: 19rpx; }
+button.ranking-row { display: flex; width: 100%; align-items: center; gap: 17rpx; padding: 26rpx 0; text-align: left; border-bottom: 1rpx solid #f0f3ef; }
+button.ranking-row:last-child { border: 0; }
+.rank-index { font-size: 22rpx; color: #a4b0a7; width: 30rpx; flex-shrink: 0; }
+.rank-icon { width: 63rpx; height: 63rpx; display: flex; align-items: center; justify-content: center; border-radius: 19rpx; flex-shrink: 0; }
 .rank-main { flex: 1; min-width: 0; }
+.rank-summary { gap: 10rpx; }
 .rank-name { font-size: 25rpx; }
 .rank-percent { margin-left: 14rpx; color: #9da99f; font-size: 21rpx; }
-.rank-amount { font-size: 28rpx; }
+.rank-amount { font-size: 28rpx; white-space: nowrap; }
+.rank-chevron { display: flex; flex-shrink: 0; opacity: .55; }
 .rank-track { height: 6rpx; background: #f0f4ef; border-radius: 6rpx; margin-top: 13rpx; overflow: hidden; }
 .rank-track view { height: 100%; border-radius: 6rpx; }
 </style>
