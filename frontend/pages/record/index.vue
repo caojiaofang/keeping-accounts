@@ -6,8 +6,9 @@ import AppIcon from '@/components/AppIcon.vue'
 import CategoryManager from '@/components/CategoryManager.vue'
 import { useLedgerStore } from '@/store/ledger'
 import { useBudgetStore } from '@/store/budget'
-import type { BudgetItemExecution } from '@/common/types/budget'
+import type { BudgetGroup, BudgetItemExecution } from '@/common/types/budget'
 import { localDate, toast } from '@/common/utils/format'
+import { isUngroupedBudget } from '@/common/services/monthly-budget'
 import { isCalendarDate } from '@/common/services/expense-calendar'
 import { canEditEntry, entryAuthor } from '@/common/services/shared-books'
 import type { EntryType } from '@/common/types'
@@ -33,13 +34,22 @@ const account = ref('微信')
 const saving = ref(false)
 const requestId = newId()
 const budget = useBudgetStore(), budgetItems = ref<BudgetItemExecution[]>([]), budgetItemId = ref(''), budgetLinkVersion = ref(0)
+const budgetGroups = ref<BudgetGroup[]>([])
 const budgetLoading = ref(false), budgetError = ref(''), initialized = ref(false)
 let budgetGeneration = 0
 let selectionLoaded = false
-const budgetChoices = computed(() => [{ id: '', name: '不关联预算' }, ...budgetItems.value.map(i => ({ id: i.itemId, name: `${i.name}（${(i.remainingAmount || 0) < 0 ? '已超' : '剩余'} ¥${(Math.abs(i.remainingAmount || 0) / 100).toFixed(2)}）` }))])
+const budgetChoices = computed(() => {
+  const groupNames = new Map(budgetGroups.value.filter(group => !isUngroupedBudget(group)).map(group => [group.id, group.name]))
+  return [{ id: '', name: '不关联预算' }, ...budgetItems.value.map(item => {
+    const group = groupNames.get(item.groupId)
+    const name = group ? `${group} / ${item.name}` : item.name
+    const remaining = item.remainingAmount || 0
+    return { id: item.itemId, name: `${name}（${remaining < 0 ? '已超' : '剩余'} ¥${(Math.abs(remaining) / 100).toFixed(2)}）` }
+  })]
+})
 async function loadBudget(preferred?: string) {
   const current = ++budgetGeneration
-  budgetLoading.value = true; budgetError.value = ''; budgetItems.value = []
+  budgetLoading.value = true; budgetError.value = ''; budgetItems.value = []; budgetGroups.value = []
   try {
     const api = budget.apiForBook(activeBook.value)
     const original = originalEntry.value
@@ -50,6 +60,7 @@ async function loadBudget(preferred?: string) {
     if (current !== budgetGeneration) return
     budgetLinkVersion.value = link?.linkVersion || 0
     budgetItems.value = execution?.items.filter(i => i.inPlan) || []
+    budgetGroups.value = execution?.budget.plan?.groups || []
     const selected = preferred ?? (selectionLoaded ? budgetItemId.value : link?.link && !link.link.isDeleted ? link.link.itemId : '')
     budgetItemId.value = budgetItems.value.some(i => i.itemId === selected) ? selected : ''
     selectionLoaded = true

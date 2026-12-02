@@ -12,6 +12,17 @@ check('分组只加叶子分配，生活费4040、总分配15600', () => {
   const groups = overviewGroups(execution)
   assert.equal(groups[3].planned, 404000); assert.equal(groups.reduce((n, g) => n + g.planned, 0), 1560000)
 })
+check('旧月预算显示为独立项目，具名分组只汇总支出额度', () => {
+  const changed = structuredClone(execution)
+  changed.budget.plan.groups[0].name = '本月预算'
+  const groups = overviewGroups(changed)
+  assert.equal(groups[0].ungrouped, true)
+  assert.equal(groups[0].items[0].itemId, rows[0].itemId)
+  assert.equal(groups[1].ungrouped, false)
+  assert.equal(groups[1].planned, 52000)
+  assert.equal(groups[1].expenseBudget, 0)
+  assert.equal(groups[3].expenseBudget, 404000)
+})
 check('支出、存入、用款和累计资金分别展示，不重复计为消费', () => {
   const changed = structuredClone(execution); changed.items[3].expenseAmount = 610000; changed.items[3].depositedAmount = 52000; changed.items[3].usedAmount = 610000; changed.items[3].availableAmount = -558000
   assert.equal(overviewGroups(changed).reduce((n, g) => n + g.expense, 0), 610000)

@@ -1,6 +1,7 @@
 """统一个人与共享权限；共享读写与成员变更通过账本行锁协调。"""
 
-from datetime import UTC, datetime
+from calendar import monthrange
+from datetime import UTC, date, datetime
 from uuid import UUID, uuid5
 
 from sqlalchemy import and_, exists, func, or_, select, update
@@ -12,6 +13,7 @@ from app.models.ledger import Book, BookCategory, LedgerEntry
 from app.models.shared import BookActivity, BookMember
 from app.models.user import User
 from app.schemas.ledger import (
+    BillExportResponse,
     BookResponse,
     CategoryResponse,
     CreateBook,
@@ -199,6 +201,41 @@ class LedgerService:
                     .order_by(BookCategory.id)
                 )
             ],
+        )
+
+    async def bill_export(self, book_id: UUID, month: str) -> BillExportResponse:
+        book = await self.require_book(book_id)
+        year, month_number = map(int, month.split("-"))
+        first = date(year, month_number, 1)
+        last = first.replace(day=monthrange(year, month_number)[1])
+        entries = [
+            entry_response(row)
+            for row in await self.session.scalars(
+                select(LedgerEntry)
+                .where(
+                    LedgerEntry.book_id == book.id,
+                    LedgerEntry.date.between(first, last),
+                    LedgerEntry.is_deleted.is_(False),
+                )
+                .order_by(LedgerEntry.date, LedgerEntry.created_at, LedgerEntry.id)
+            )
+        ]
+        custom_ids = {
+            entry.category_id for entry in entries if is_custom_category(entry.category_id)
+        }
+        custom_categories = []
+        if custom_ids:
+            # 已删除的分类仍用于展示历史账单。
+            custom_categories = [
+                CategoryResponse.model_validate(row, from_attributes=True)
+                for row in await self.session.scalars(
+                    select(BookCategory)
+                    .where(BookCategory.book_id == book.id, BookCategory.id.in_(custom_ids))
+                    .order_by(BookCategory.id)
+                )
+            ]
+        return BillExportResponse(
+            book=await self.describe(book), entries=entries, custom_categories=custom_categories
         )
 
     async def create_book(self, body: CreateBook) -> BookResponse:

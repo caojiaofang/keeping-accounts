@@ -10,6 +10,7 @@ from app.api.auth_deps import get_access_token, get_auth_service
 from app.api.deps import get_db
 from app.core.errors import ServiceError
 from app.schemas.ledger import (
+    BillExportResponse,
     BookResponse,
     CategoryResponse,
     CreateBook,
@@ -56,6 +57,20 @@ Ledger = Annotated[LedgerService, Depends(get_ledger_service)]
 )
 async def snapshot(service: Ledger):
     return await service.snapshot()
+
+
+@router.get(
+    "/books/{book_id}/bill-export",
+    response_model=BillExportResponse,
+    response_model_exclude_none=True,
+    summary="读取指定账本和月份的有效账单，用于导出 Excel",
+)
+async def bill_export(
+    book_id: UUID,
+    month: Annotated[str, Query(pattern=r"^[1-9][0-9]{3}-(0[1-9]|1[0-2])$")],
+    service: Ledger,
+):
+    return await service.bill_export(book_id, month)
 
 
 @router.post("/books", response_model=BookResponse, summary="创建个人账本，同一 ID 防重复")

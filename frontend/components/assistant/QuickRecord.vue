@@ -93,7 +93,15 @@ function startNew() {
   if (blocked.value) return
   const reset = () => { record.clear(); clearComposer() }
   if (!record.pending.length && !attachment.value) { reset(); return }
-  uni.showModal({ title: '开始新对话', content: '当前未保存的草稿和已选图片会清空，已保存的账单会保留。', confirmText: '开始新对话', cancelText: '继续当前', confirmColor: '#285e4e', success: result => { if (result.confirm) reset() } })
+  uni.showModal({
+    title: '开始新对话',
+    content: '当前未保存的草稿和已选图片会清空，已保存的账单会保留。',
+    confirmText: '新对话',
+    cancelText: '继续当前',
+    confirmColor: '#285e4e',
+    success: result => { if (result.confirm) reset() },
+    fail: () => toast('新对话确认弹窗未打开，请重试'),
+  })
 }
 function editDraft(draft: AssistantDraft) {
   if (blocked.value) return

@@ -1,4 +1,11 @@
-import type { BudgetMonthExecution } from '../types/budget'
+import type { BudgetGroup, BudgetMonthExecution } from '../types/budget'
+
+export const UNGROUPED_BUDGET_NAME = '本月预算'
+
+// 旧版设置页用这个分组保存所有直接添加的项目。
+export function isUngroupedBudget(group: BudgetGroup): boolean {
+  return group.name === UNGROUPED_BUDGET_NAME
+}
 
 export function previousBudgetMonth(month: string): string | null {
   const [year, value] = month.split('-').map(Number)

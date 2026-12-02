@@ -236,6 +236,22 @@ export const useLedgerStore = defineStore('ledger', () => {
     return { entry, book }
   }
 
+  async function readBillExport(bookId: string, month: string) {
+    if (!accountId.value || !cloudToken) throw new Error('请先登录并连接云端账本')
+    if (writing.value) throw new Error('正在保存账单，请稍后重试导出')
+    const user = accountId.value, token = cloudToken, version = revision
+    const data = await apiRequest<{ book: Book; entries: Entry[]; customCategories: BookCategory[] }>(
+      `/api/v1/books/${encodeURIComponent(bookId)}/bill-export?month=${encodeURIComponent(month)}`, { token },
+    )
+    if (user !== accountId.value || token !== cloudToken || bookId !== activeBookId.value || version !== revision) {
+      throw new Error('账号或账本状态已变化，请重新导出')
+    }
+    if (data?.book?.id !== bookId || !Array.isArray(data.entries) || !Array.isArray(data.customCategories)) {
+      throw new Error('账单响应不完整，请重试')
+    }
+    return data
+  }
+
   function streamChat(path: string, data: Record<string, unknown>, receive: (event: ChatStreamEvent) => void) {
     if (!accountId.value || !cloudToken || !cloudReady.value) throw new Error('请先登录并连接云端账本')
     return chatStream(`/api/v1/assistant${path}`, cloudToken, data, receive)
@@ -518,5 +534,5 @@ export const useLedgerStore = defineStore('ledger', () => {
     persist(); return true
   }
 
-  return { customCategories, categoriesFor, saveCategory, deleteCategory, entries, books, invitations, accountId, activeBookId, selectedMonth, storageAvailable, syncing, writing, cloudReady, syncError, legacyEntries, activeBook, bookEntries, monthEntries, expense, income, balance, hydrate, switchAccount, refreshCloud, readEntryReference, recognizeDrafts, recordDrafts, chatRequest, streamChat, streamChatV2, preferenceKey, saveEntry, deleteEntry, selectBook, addBook, updateBudget, openFamilyExample, createInvitation, revokeInvitation, removeMember, acceptInvitation, leaveBook, transferBook, bookActivities, resetDemo, categoryOf }
+  return { customCategories, categoriesFor, saveCategory, deleteCategory, entries, books, invitations, accountId, activeBookId, selectedMonth, storageAvailable, syncing, writing, cloudReady, syncError, legacyEntries, activeBook, bookEntries, monthEntries, expense, income, balance, hydrate, switchAccount, refreshCloud, readEntryReference, readBillExport, recognizeDrafts, recordDrafts, chatRequest, streamChat, streamChatV2, preferenceKey, saveEntry, deleteEntry, selectBook, addBook, updateBudget, openFamilyExample, createInvitation, revokeInvitation, removeMember, acceptInvitation, leaveBook, transferBook, bookActivities, resetDemo, categoryOf }
 })

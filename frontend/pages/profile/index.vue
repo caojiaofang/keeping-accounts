@@ -6,12 +6,13 @@ import CloudStatus from '@/components/CloudStatus.vue'
 import BottomNav from '@/components/BottomNav.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import PromptSheet from '@/components/PromptSheet.vue'
+import MonthPicker from '@/components/MonthPicker.vue'
 import FamilyBudgetCard from '@/components/FamilyBudgetCard.vue'
 import { useLedgerStore } from '@/store/ledger'
 import { useAuthStore } from '@/store/auth'
 import CategoryManager from '@/components/CategoryManager.vue'
-import { toast } from '@/common/utils/format'
-import { entryAuthor } from '@/common/services/shared-books'
+import { monthLabel, toast } from '@/common/utils/format'
+import { createBillWorkbook, openBillWorkbook } from '@/common/services/bill-export'
 import { appShare } from '@/common/services/share'
 
 onShareAppMessage(appShare)
@@ -34,9 +35,13 @@ const nickname = computed(() => {
 const nicknameOpen = ref(false)
 watch(() => auth.user?.id, () => { nicknameOpen.value = false })
 const categoriesOpen = ref(false)
+const exportOpen = ref(false)
+const exportMonth = ref(store.selectedMonth)
+const exporting = ref(false)
+watch(() => [store.accountId, store.activeBookId], () => { exportOpen.value = false })
 const recordedDays = computed(() => new Set(store.entries.map(entry => entry.date)).size)
 const menuGroups = [
-  [{ key: 'family-budget', title: '月度预算', icon: 'home', description: '每月额度、剩余与超支' }, { key: 'categories', title: '收支分类', icon: 'tag', description: '公共分类与账本专属分类' }, { key: 'export', title: '导出账单', icon: 'export', description: '复制当前账本的 CSV 数据' }],
+  [{ key: 'family-budget', title: '月度预算', icon: 'home', description: '每月额度、剩余与超支' }, { key: 'categories', title: '收支分类', icon: 'tag', description: '公共分类与账本专属分类' }, { key: 'export', title: '导出账单', icon: 'export', description: '按月导出当前账本的 Excel 文件' }],
   [{ key: 'help', title: '使用帮助', icon: 'help', description: '' }, { key: 'privacy', title: '数据与隐私', icon: 'shield', description: '' }, { key: 'about', title: '关于墨记', icon: 'info', description: 'v0.1.0' }],
 ]
 async function saveNickname(value: string) {
@@ -47,12 +52,33 @@ async function saveNickname(value: string) {
   } catch (cause) { toast(cause instanceof Error ? cause.message : '昵称保存失败，请重试') }
 }
 
-function exportEntries() {
-  if (!store.bookEntries.length) return toast('当前账本还没有账单可导出')
-  const cell = (value: string) => `"${value.replace(/"/g, '""')}"`
-  const shared = store.activeBook.kind === 'shared'
-  const lines = [`日期,时间,类型,分类,金额（元）,账户,备注${shared ? ',记账人' : ''}`, ...[...store.bookEntries].sort((a, b) => b.date.localeCompare(a.date)).map(entry => [entry.date, entry.time || '', entry.type === 'expense' ? '支出' : '收入', store.categoryOf(entry.categoryId).name, (entry.amount / 100).toFixed(2), entry.account, entry.note, ...(shared ? [entryAuthor(store.activeBook, entry)] : [])].map(cell).join(','))]
-  uni.setClipboardData({ data: '\uFEFF' + lines.join('\r\n'), success: () => toast('账单 CSV 已复制，可粘贴到表格中'), fail: () => toast('复制未完成，请重新尝试') })
+function openExport() {
+  if (exporting.value) return
+  if (!auth.ready) return toast('正在读取账本，请稍候')
+  exportMonth.value = store.selectedMonth
+  exportOpen.value = true
+}
+
+async function exportEntries() {
+  if (exporting.value) return
+  const { accountId, activeBookId } = store
+  const month = exportMonth.value
+  exporting.value = true
+  try {
+    const { book, entries, customCategories } = accountId
+      ? await store.readBillExport(activeBookId, month)
+      : { book: store.activeBook, entries: store.bookEntries, customCategories: store.customCategories }
+    const categoryNames = new Map(customCategories.map(category => [category.id, category.name]))
+    const data = createBillWorkbook(entries, book, month, id => categoryNames.get(id) ?? store.categoryOf(id).name)
+    if (!data) return toast('这个月没有账单可导出')
+    const bookName = book.name.replace(/[\\/:*?"<>|]/g, '_')
+    await openBillWorkbook(data, `墨记账单-${bookName}-${month}.xlsx`)
+    exportOpen.value = false
+  } catch (cause) {
+    if (store.accountId === accountId) toast(cause instanceof Error ? cause.message : '导出 Excel 失败，请重试')
+  } finally {
+    exporting.value = false
+  }
 }
 function exportLegacyEntries() {
   const cell = (value: string) => `"${value.replace(/"/g, '""')}"`
@@ -63,7 +89,7 @@ function menuAction(key: string) {
   if (key === 'family-budget') { uni.navigateTo({ url: '/pages/budget-overview/index' }); return }
   if (key === 'budget') uni.navigateTo({ url: '/pages/budget-overview/index' })
   else if (key === 'categories') categoriesOpen.value = true
-  else if (key === 'export') exportEntries()
+  else if (key === 'export') openExport()
   else if (key === 'help') uni.showModal({ title: '开始使用墨记', content: '点击底部“记一笔”录入收支；点击明细中的账单可以编辑或删除。顶部可切换月份和账本，统计页会同步展示对应数据。', showCancel: false, confirmText: '知道了', confirmColor: '#285e4e' })
   else if (key === 'privacy') uni.showModal({ title: '数据与隐私', content: '微信登录用于识别你的账号，不获取微信头像、昵称或手机号。你主动设置的账号昵称和登录后的账本、账单、预算及分析对话保存在云端；体验数据与升级前的本机记录不会自动上传。智能记账会发送本轮文字、主动选择的图片、最近对话及待确认草稿给模型服务；图片会移除元数据，不在墨记服务端保存。记账对话只在当前页面保留，切换账号、账本或离开页面会清空，点击卡片确认后才保存账单。消费分析会按需发送统计或必要明细给模型服务；按记账人查询时，还会发送相关成员的显示名与账本内标识，用于区分谁记录了账单，不代表付款人。', showCancel: false, confirmText: '知道了', confirmColor: '#285e4e' })
   else if (key === 'about') uni.showModal({ title: '墨记', content: '把日子，一笔一笔记好。\n\n版本 0.1.0\n一款简单、安静的日常记账工具。', showCancel: false, confirmText: '继续记录', confirmColor: '#285e4e' })
@@ -109,6 +135,22 @@ function logout() {
     <BottomNav active="profile" />
     <PromptSheet :open="nicknameOpen" title="怎么称呼你" description="保存后会同步到账号，下次登录继续使用" placeholder="输入昵称" :initial="nickname" :maxlength="12" :loading="auth.savingNickname" @close="nicknameOpen = false" @confirm="saveNickname" />
     <CategoryManager :open="categoriesOpen" :book-id="store.activeBookId" @close="categoriesOpen = false" />
+    <view v-if="exportOpen" class="sheet-mask" @tap="!exporting && (exportOpen = false)">
+      <view class="sheet" @tap.stop>
+        <view class="sheet-handle" />
+        <view class="between">
+          <text class="sheet-title">导出账单</text>
+          <button class="icon-button" aria-label="关闭" :disabled="exporting" @tap="exportOpen = false"><AppIcon name="close" :size="34" /></button>
+        </view>
+        <view class="sheet-description">当前账本 · {{ store.activeBook.name }}</view>
+        <view class="between export-month">
+          <text class="form-label">导出月份</text>
+          <MonthPicker v-if="!exporting" v-model="exportMonth" />
+          <text v-else>{{ monthLabel(exportMonth) }}</text>
+        </view>
+        <button class="primary-button" :disabled="exporting" :loading="exporting" @tap="exportEntries">{{ exporting ? '导出中' : '导出 Excel' }}</button>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -144,6 +186,7 @@ function logout() {
 .menu-title { font-size: 27rpx; }
 .menu-description { font-size: 20rpx; color: #a1aba1; margin-top: 4rpx; }
 .version-label { color: #a1aba1; font-size: 23rpx; }
+.export-month { min-height: 94rpx; padding: 0 24rpx; margin-bottom: 28rpx; border-radius: 18rpx; background: #f4f7f5; font-size: 27rpx; }
 .local-notice { display: flex; align-items: center; justify-content: center; gap: 9rpx; color: #9aa89d; font-size: 21rpx; margin-top: 32rpx; }
 .reset-button { margin: 20rpx auto 0; color: #879b8b; font-size: 22rpx; padding: 5rpx; }
 button.logout-button { width: 100%; padding: 23rpx 0; margin-top: 22rpx; border: 1rpx solid #dce7df; border-radius: 20rpx; font-size: 25rpx; color: #65816d; }

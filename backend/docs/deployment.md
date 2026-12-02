@@ -2,7 +2,7 @@
 
 正式服务端和 Web 管理端部署在 `z236`（`60.205.105.236`）。公网入口为 `https://mjzs.zf-yun.cn`，根路径提供管理页面，管理 API 使用 `/prod-api`，小程序 API 使用 `/api/v1`。
 
-当前 `current` 指向 `/opt/keeping-accounts/releases/20261127T013828Z`。后端镜像为 `moji-backend:20261127T013828Z`，Web 镜像为 `moji-admin:20261106T121956Z`，正式库使用 `0011_savings_assistant`。见[后端发布](releases/20261127T013828Z.md)和 [Web 发布](releases/20261106T121956Z.md)。
+当前 `current` 指向 `/opt/keeping-accounts/releases/20261202T013300Z`。后端镜像为 `moji-backend:20261202T013300Z`，Web 镜像为 `moji-admin:20261106T121956Z`，正式库使用 `0011_savings_assistant`。见[后端发布](releases/20261202T013300Z.md)和 [Web 发布](releases/20261106T121956Z.md)。
 
 ## 服务器目录与运行方式
 

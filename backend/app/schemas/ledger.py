@@ -155,3 +155,9 @@ class LedgerResponse(LedgerSchema):
     books: list[BookResponse]
     entries: list[EntryResponse]
     custom_categories: list[CategoryResponse] = Field(default_factory=list)
+
+
+class BillExportResponse(LedgerSchema):
+    book: BookResponse
+    entries: list[EntryResponse]
+    custom_categories: list[CategoryResponse]

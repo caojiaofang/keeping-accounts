@@ -35,6 +35,7 @@ def test_app_starts_without_external_services():
             "/api/v1/auth/logout",
             "/api/v1/ledger",
             "/api/v1/books",
+            "/api/v1/books/{book_id}/bill-export",
             "/api/v1/books/{book_id}/budget",
             "/api/v1/books/{book_id}/categories",
             "/api/v1/books/{book_id}/categories/{category_id}",

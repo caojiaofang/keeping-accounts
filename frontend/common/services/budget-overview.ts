@@ -1,12 +1,18 @@
 import type { BudgetMonthExecution, BudgetItemExecution, BudgetPlan } from '../types/budget'
 import { money } from '../utils/format'
+import { isUngroupedBudget } from './monthly-budget'
 
 export function signedBudgetMoney(value: number): string { return (value < 0 ? '−' : '') + money(value) }
 export function overviewGroups(execution: BudgetMonthExecution) {
   const groups = execution.budget.plan?.groups || []
   const known = new Set(groups.map(g => g.id))
-  const make = (id: string, name: string, items: BudgetItemExecution[]) => ({ id, name, items, planned: items.reduce((n, i) => n + i.plannedAmount, 0), expense: items.reduce((n, i) => n + i.expenseAmount, 0) })
-  const result = groups.map(g => make(g.id, g.name, execution.items.filter(i => i.groupId === g.id)))
+  const make = (id: string, name: string, items: BudgetItemExecution[], ungrouped = false) => ({
+    id, name, items, ungrouped,
+    planned: items.reduce((total, item) => total + item.plannedAmount, 0),
+    expense: items.reduce((total, item) => total + item.expenseAmount, 0),
+    expenseBudget: items.reduce((total, item) => item.kind === 'expense' && item.inPlan ? total + item.plannedAmount : total, 0),
+  })
+  const result = groups.map(g => make(g.id, g.name, execution.items.filter(i => i.groupId === g.id), isUngroupedBudget(g)))
   const historical = execution.items.filter(i => !known.has(i.groupId))
   if (historical.length) result.push(make('historical', '本月计划外用途', historical))
   return result.filter(g => g.items.length)

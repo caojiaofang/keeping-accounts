@@ -585,4 +585,34 @@ await check('连续记账的响应迟于切换账本时拒绝展示', async () =
   handler = server
 })
 
+await check('按月导出只请求指定账本和月份，切换账本后丢弃迟到响应', async () => {
+  const { auth, ledger } = await fresh()
+  await auth.login()
+  const book = clone(ledger.activeBook)
+  const otherBookId = await ledger.addBook('备用账本')
+  ledger.selectBook(book.id)
+  const month = '2026-11'
+  const payload = { book, entries: [{ ...inputEntry(ledger), id: 'export-bill', date: `${month}-01` }], customCategories: [] }
+  const token = storage.get(AUTH_STORAGE_KEY).accessToken
+  handler = async options => {
+    const url = new URL(options.url)
+    assert.equal(url.pathname, `/api/v1/books/${book.id}/bill-export`)
+    assert.equal(url.searchParams.get('month'), month)
+    assert.equal(options.method, 'GET')
+    assert.equal(options.header.Authorization, `Bearer ${token}`)
+    return { statusCode: 200, data: payload }
+  }
+  assert.deepEqual(await ledger.readBillExport(book.id, month), payload)
+  assert.equal(ledger.entries.length, 0)
+
+  let reply
+  handler = () => new Promise(resolve => { reply = resolve })
+  const request = ledger.readBillExport(book.id, month)
+  const rejected = assert.rejects(request, /账本状态已变化/)
+  await tick()
+  ledger.selectBook(otherBookId)
+  reply({ statusCode: 200, data: payload })
+  await rejected
+})
+
 console.log(`登录与云端记账检查完成：${passed} 项通过；仅使用模拟接口和内存数据。`)
