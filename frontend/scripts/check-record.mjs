@@ -130,6 +130,7 @@ await check('识别失败保留原消息和草稿，重试不新增用户消息�
 await check('保存响应丢失时锁定草稿，保留同一 ID 和原内容重试', async () => {
   const { ledger, record } = fresh()
   await record.send('午饭35元')
+  record.editDraft('draft-1', { ...record.pending[0], budgetSelection: { id: 'food-budget', name: '本月餐饮' } })
   const sent = []
   ledger.saveEntry = async (entry, id, requestId) => { sent.push({ entry: clone(entry), requestId }); return sent.length > 1 }
   assert.equal(await record.confirm(['draft-1']), 0)
@@ -139,8 +140,33 @@ await check('保存响应丢失时锁定草稿，保留同一 ID 和原内容重
   record.dismissDraft('draft-1')
   assert.equal(record.pending[0].amount, 3500)
   assert.equal(await record.confirm(['draft-1']), 1)
+  assert.equal(sent[0].entry.budgetItemId, 'food-budget')
+  assert.equal(sent[0].entry.budgetSelection, undefined)
   assert.deepEqual(sent[0], sent[1])
   assert.equal(record.blocked, false)
+})
+
+await check('预算选择随同月草稿保留，跨月后清除，明确拒绝时可重选', async () => {
+  const { ledger, record } = fresh()
+  await record.send('午饭35元')
+  const selection = { id: 'food-budget', name: '餐饮' }
+  record.editDraft('draft-1', { ...record.pending[0], budgetSelection: selection })
+  ledger.recordDrafts = async input => {
+    assert.equal(input.drafts[0].budgetSelection, undefined)
+    return result([draft('draft-1', 3800)])
+  }
+  await record.send('改成38元')
+  assert.deepEqual(record.pending[0].budgetSelection, selection)
+  ledger.saveEntry = async (_entry, _id, _requestId, onValidationError) => {
+    onValidationError('请选择账单发生月份的预算项目')
+    return false
+  }
+  assert.equal(await record.confirm(['draft-1']), 0)
+  assert.equal(record.blocked, false)
+  assert.match(record.error, /账单发生月份/)
+  ledger.recordDrafts = async () => result([{ ...draft('draft-1', 3800), date: '2026-11-02' }])
+  await record.send('改成11月2日')
+  assert.equal(record.pending[0].budgetSelection, undefined)
 })
 
 await check('部分确认后不再传递已保存或已忽略账单的原始描述', async () => {

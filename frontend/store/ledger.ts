@@ -6,7 +6,7 @@ import { createDemoEntries, initialBooks } from '@/common/mock/ledger'
 import type { Book, BookActivity, BookInvitation, BookCategory, Entry, EntryType } from '@/common/types'
 import { localDate, toast } from '@/common/utils/format'
 import { canEditEntry, canManageBook, canWriteBook, DEMO_USER_ID, familyExample, newSharedBook, validInvitation } from '@/common/services/shared-books'
-import { API_BASE_URL, apiRequest } from '@/common/api/request'
+import { API_BASE_URL, ApiError, apiRequest } from '@/common/api/request'
 import { chatStream, chatStreamV2 } from '@/common/api/chat-stream'
 import type { ChatStreamEvent } from '@/common/types/chat'
 import type { ChatStreamEventV2 } from '@/common/types/chat-v2'
@@ -152,7 +152,7 @@ export const useLedgerStore = defineStore('ledger', () => {
     return task
   }
 
-  async function cloudWrite<T>(action: (token: string) => Promise<T>, apply: (result: T) => void): Promise<boolean> {
+  async function cloudWrite<T>(action: (token: string) => Promise<T>, apply: (result: T) => void, onValidationError?: (message: string) => void): Promise<boolean> {
     if (writing.value) { toast('正在保存，请稍候'); return false }
     if (!cloudReady.value || !cloudToken) { toast('请先刷新并连接云端账本'); return false }
     const version = ++revision
@@ -171,6 +171,7 @@ export const useLedgerStore = defineStore('ledger', () => {
     } catch (cause) {
       if (version === revision) {
         syncError.value = cause instanceof Error ? cause.message : '保存失败，请重试'
+        if (cause instanceof ApiError && cause.status === 422) onValidationError?.(syncError.value)
         toast(syncError.value)
       }
       return false
@@ -262,7 +263,7 @@ export const useLedgerStore = defineStore('ledger', () => {
     return chatStreamV2(`/api/v1/assistant/v2${path}`, cloudToken, data, receive)
   }
 
-  function saveEntry(entry: Omit<Entry, 'id' | 'createdAt' | 'createdBy' | 'updatedBy' | 'updatedAt'> & { budgetItemId?: string | null; budgetLinkVersion?: number }, id?: string, requestId?: string): boolean | Promise<boolean> {
+  function saveEntry(entry: Omit<Entry, 'id' | 'createdAt' | 'createdBy' | 'updatedBy' | 'updatedAt'> & { budgetItemId?: string | null; budgetLinkVersion?: number }, id?: string, requestId?: string, onValidationError?: (message: string) => void): boolean | Promise<boolean> {
     const targetBook = books.value.find(book => book.id === entry.bookId)
     if (!canWriteBook(targetBook)) { toast('你还不是这个账本的成员'); return false }
     const customCategory = customCategories.value.find(item => item.id === entry.categoryId)
@@ -285,7 +286,7 @@ export const useLedgerStore = defineStore('ledger', () => {
         selectedMonth.value = saved.date.slice(0, 7)
         activeBookId.value = saved.bookId
         pendingCreates.delete(key)
-      })
+      }, onValidationError)
     }
     if (id) {
       const index = entries.value.findIndex(item => item.id === id)

@@ -23,6 +23,7 @@ from app.core.errors import ServiceError
 from app.integrations.llm import LlmClient
 from app.main import create_app
 from app.models.chat import ChatConversation, ChatTurn
+from app.models.ledger import LedgerEntry
 from app.models.shared import BookMember
 from app.schemas.chat_v2 import AnswerPreviewV2, ContextPatch, ReferenceRequest, SendMessageV2
 from app.services import chat_v2
@@ -253,6 +254,75 @@ def test_quick_expense_query_streams_and_saves_verified_facts_without_model(
             )
             assert events(await client.post(path, json=body))[-1] == frames[-1]
             assert redis.set_calls == 1 and not script.requests
+
+    asyncio.run(exercise())
+
+
+def test_quick_dates_ranking_and_filter_removal_recompute_without_model(context_data, monkeypatch):
+    monkeypatch.setattr(chat_v2, "business_today", lambda: date(2026, 10, 26))
+
+    async def exercise():
+        async with scenario(context_data) as (client, script, _, _):
+            cid = await new_conversation(client, context_data)
+            path = f"{BASE}/conversations/{cid}/messages/stream"
+
+            async def ask(question):
+                frames = events(await client.post(path, json=message(question)))
+                assert frames[-1]["event"] == "done", frames[-1]
+                return frames[-1]["data"]
+
+            assert "¥10.00" in (await ask("今天花了多少？"))["answer"]
+            filtered = await ask("只看支付宝")
+            assert filtered["context"]["filters"]["accounts"] == ["支付宝"]
+            assert "没有支出记录" in filtered["answer"]
+            cleared = await ask("取消账户筛选")
+            assert cleared["context"]["filters"]["accounts"] == []
+            assert "¥10.00" in cleared["answer"]
+            assert cleared["context"]["filters"]["dateRange"] == {
+                "start": "2026-10-26",
+                "end": "2026-10-26",
+            }
+            ranked = await ask("本月前三大支出")
+            assert [v["entryId"] for v in ranked["cards"][0]["rows"]] == [
+                str(context_data.ids[k]) for k in ("decoy", "literal", "combo")
+            ]
+            weekly = await ask("这周比上周多花多少？")
+            assert weekly["cards"][0]["previousRange"] == {
+                "start": "2026-10-19",
+                "end": "2026-10-19",
+            }
+            assert not script.requests
+
+    asyncio.run(exercise())
+
+
+def test_month_comparison_explains_increases_with_one_bill_per_category(context_data, monkeypatch):
+    monkeypatch.setattr(chat_v2, "business_today", lambda: date(2026, 10, 26))
+    context_data.session.execute(
+        update(LedgerEntry)
+        .where(LedgerEntry.id == context_data.ids["previous"])
+        .values(date=date(2026, 9, 20))
+    )
+    context_data.session.commit()
+
+    async def exercise():
+        async with scenario(context_data) as (client, script, _, _):
+            cid = await new_conversation(client, context_data)
+            response = await client.post(
+                f"{BASE}/conversations/{cid}/messages/stream",
+                json=message("这个月为什么比上个月多花了？"),
+            )
+            frames = events(response)
+            assert frames[-1]["event"] == "done", frames[-1]
+            turn = frames[-1]["data"]
+            comparison, examples = turn["cards"]
+            assert comparison["type"] == "comparison" and examples["type"] == "entries"
+            assert comparison["previousRange"] == {"start": "2026-09-01", "end": "2026-09-26"}
+            assert "分类差额" in turn["answer"]
+            assert [row["entryId"] for row in examples["rows"]] == [
+                str(context_data.ids[key]) for key in ("decoy", "coffee", "combo")
+            ]
+            assert not script.requests
 
     asyncio.run(exercise())
 

@@ -163,7 +163,9 @@ class ChatToolsV2:
         self.catalog = {}
         self.cursor = CursorCodec(settings.chat_v2_cursor_secret)
 
-    async def execute(self, call_id, book_id, name, arguments):
+    async def execute(
+        self, call_id, book_id, name, arguments, *, comparison_examples=False, top_expenses=False
+    ):
         """call_id 由编排器生成短命名空间；上游原生调用 ID 在适配层另行关联。"""
         if (
             not isinstance(name, str)
@@ -183,7 +185,12 @@ class ChatToolsV2:
             )
         try:
             self.catalog = await CategoryService(self.ledger).catalog(book_id)
-            result = await getattr(self, name)(call_id, book_id, args)
+            if name == "compare_periods" and comparison_examples:
+                result = await self.compare_periods(call_id, book_id, args, include_examples=True)
+            elif name == "search_entries" and top_expenses:
+                result = await self.search_entries(call_id, book_id, args, top_expenses=True)
+            else:
+                result = await getattr(self, name)(call_id, book_id, args)
             # 不能把查询期间的权限变化解释成零记录；返回前再次核验。
             await self.ledger.require_book(book_id)
             return result
@@ -298,7 +305,7 @@ class ChatToolsV2:
             notices=list(prepared.notices),
         )
 
-    async def search_entries(self, call_id, book_id, args):
+    async def search_entries(self, call_id, book_id, args, *, top_expenses=False):
         prepared = await self.filters.prepare(book_id, args.filters)
         scope = self.cursor.scope(
             self.ledger.user_id, book_id, prepared.filters, args.sort, args.limit
@@ -357,16 +364,21 @@ class ChatToolsV2:
         rows = [self._entry_row(bundle, row, prepared.filters) for row in records[: args.limit]]
         next_cursor = (
             self.cursor.encode(scope, args.sort, records[args.limit - 1], self.clock())
-            if len(records) > args.limit
+            if not top_expenses and len(records) > args.limit
             else None
         )
         card = bundle.card(
             "entries",
             "entries",
-            "匹配账单",
+            "金额最高的三笔支出" if top_expenses else "匹配账单",
             refs,
             rows,
-            FOOTNOTE + "总额与笔数包含全部匹配记录，每页最多二十笔；翻页按当前账单重新读取。",
+            FOOTNOTE
+            + (
+                "按金额从高到低最多展示三笔，总额与笔数包含全部匹配记录。"
+                if top_expenses
+                else "总额与笔数包含全部匹配记录，每页最多二十笔；翻页按当前账单重新读取。"
+            ),
         )
         return ToolResult(
             call_id=call_id,
@@ -438,7 +450,7 @@ class ChatToolsV2:
             detail=f"{category} · {row['account']}；按日期、收支及所列筛选条件匹配",
         )
 
-    async def compare_periods(self, call_id, book_id, args):
+    async def compare_periods(self, call_id, book_id, args, *, include_examples=False):
         current, previous = await self.filters.prepare_compare(book_id, args)
         current_groups = grouped_statement(current, args.group_by).subquery("current_groups")
         previous_groups = grouped_statement(previous, args.group_by).subquery("previous_groups")
@@ -550,6 +562,7 @@ class ChatToolsV2:
                     ResultRow(
                         label=label,
                         group_key=key,
+                        category_id=key if args.group_by == "category" else None,
                         entry_type=entry_type,
                         fact_ids=refs,
                         detail=detail,
@@ -570,6 +583,19 @@ class ChatToolsV2:
                     note,
                 )
             )
+            if (
+                include_examples
+                and entry_type == "expense"
+                and args.group_by == "category"
+                and total > old
+            ):
+                added = [item for item in differences if item[2] > item[3]][:3]
+                if added:
+                    cards.append(
+                        await self._comparison_examples(
+                            bundle, current, [item[0] for item in added]
+                        )
+                    )
         return ToolResult(
             call_id=call_id,
             name="compare_periods",
@@ -577,6 +603,47 @@ class ChatToolsV2:
             cards=cards,
             fact_refs=bundle.facts,
             notices=list(current.notices + previous.notices),
+        )
+
+    async def _comparison_examples(self, bundle, current, category_ids):
+        """每个增加最多的分类各取一笔本期大额账单，用于核对。"""
+        rank = (
+            func.row_number()
+            .over(
+                partition_by=LedgerEntry.category_id,
+                order_by=(
+                    LedgerEntry.amount.desc(),
+                    LedgerEntry.date.desc(),
+                    LedgerEntry.id.desc(),
+                ),
+            )
+            .label("position")
+        )
+        entries = (
+            current.entries_statement()
+            .with_only_columns(*LedgerEntry.__table__.c, rank)
+            .where(LedgerEntry.category_id.in_(category_ids))
+            .subquery()
+        )
+        result = await self.ledger.session.execute(select(entries).where(entries.c.position == 1))
+        records = {row["category_id"]: row for row in result.mappings()}
+        rows = [
+            self._entry_row(bundle, records[key], current.filters)
+            for key in category_ids
+            if key in records
+        ]
+        return bundle.card(
+            "examples",
+            "entries",
+            "支出增加分类的本期代表账单",
+            [],
+            rows,
+            "每个分类显示一笔本期金额最高的匹配账单，方便核对。",
+        ).model_copy(
+            update={
+                "filters": current.filters.model_copy(update={"category_ids": category_ids}),
+                "previous_range": None,
+            }
         )
 
     @staticmethod

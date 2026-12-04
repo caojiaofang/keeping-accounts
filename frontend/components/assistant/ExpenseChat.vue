@@ -8,6 +8,7 @@ import { useLedgerStore } from '@/store/ledger'
 import { isV2Turn, useChatStore } from '@/store/chat'
 import type { FactRefV2, ResultCardV2, SuggestionV2 } from '@/common/types/chat-v2'
 import { followsLatest } from '@/common/services/chat-scroll'
+import { filterConditions } from '@/common/services/chat-card'
 import { money, monthLabel } from '@/common/utils/format'
 
 defineOptions({ options: { virtualHost: true } })
@@ -68,12 +69,33 @@ const suggestions = computed<Question[]>(() => store.accountId && chat.protocol 
 ] : [
   ...analysisQuestions.map(item => ({ ...item, categoryId: item.topic === 'details' ? 'food' : undefined })),
   ...(store.accountId ? [{ text: '每月预算怎么安排比较合适？' }] : []),
+  ...(store.accountId && chat.protocol === 'v2' ? [{ text: '本月预算还剩多少？' }] : []),
+  ...(store.accountId && chat.protocol === 'v2' ? [{ text: '今天花了多少？' }] : []),
   ...(store.accountId && chat.protocol === 'v2' ? [{ text: '外卖预算 600 元，已花 480 元，还剩多少？' }] : []),
 ])
 const scopeLabel = computed(() => {
   const filters = chat.contextV2?.filters
   return store.accountId && filters ? `${filters.dateRange.start} 至 ${filters.dateRange.end} · ${filters.entryType === 'expense' ? '支出' : filters.entryType === 'income' ? '收入' : '收支'}` : `${monthLabel(store.accountId ? chat.context?.month || chat.initialMonth || props.month : props.month)} · 收支分析`
 })
+const activeConditions = computed(() => {
+  const context = chat.contextV2
+  if (!store.accountId || !context || chat.legacyReadonly) return []
+  const customCategories = store.customCategories.filter(item => item.bookId === store.activeBookId)
+  const conditions = filterConditions(context.filters, store.activeBook, customCategories)
+  if (context.previousRange) conditions.push({
+    label: `上期：${context.previousRange.start} 至 ${context.previousRange.end}`,
+    question: '取消比较区间筛选',
+  })
+  return conditions
+})
+watch(() => activeConditions.value.length, measureViewport, { flush: 'post' })
+async function removeCondition(question: string) {
+  if (blocked.value) return
+  const task = chat.send(question)
+  void scrollToBottom(true)
+  await task
+  void scrollToBottom()
+}
 onBeforeUnmount(() => chat.suspend())
 async function askQuestion(question: Question) {
   if (question.suggestion && store.accountId) {
@@ -201,12 +223,25 @@ async function continueLegacy() { if (await chat.startFromLegacy()) { historyOpe
     </scroll-view>
     <view v-if="!following && messages.length" class="latest-bar"><button @tap="scrollToBottom(true)">回到最新内容</button></view>
     </view>
-    <view class="chat-composer"><view class="compose-box"><view class="chat-input-wrap"><textarea v-model="input" class="chat-input" :placeholder="store.accountId ? '问问收支，或聊聊怎么花更合适' : '问问这月的花费，或点选示例问题'" :disabled="blocked" :maxlength="200" auto-height :disable-default-padding="true" :adjust-position="true" :cursor-spacing="24" confirm-type="send" @keyboardheightchange="measureViewport" @linechange="measureViewport" @confirm="ask(input)" /></view><button class="send-message" :disabled="blocked || !input.trim()" aria-label="发送消息" @tap="ask(input)"><AppIcon name="arrow" :size="31" light /></button></view><text class="composer-note">{{ store.accountId ? '收支以账单为准，消费建议供参考' : '基于已记录的账单分析，实际收支以你的核对为准' }}</text></view>
+    <view class="chat-composer">
+      <scroll-view v-if="activeConditions.length" scroll-x class="active-conditions" aria-label="当前筛选条件">
+        <view class="condition-list">
+          <button v-for="condition in activeConditions" :key="condition.question" class="condition" :aria-label="`${condition.label}，点击移除`" :disabled="blocked" @tap="removeCondition(condition.question)">
+            <text>{{ condition.label }}</text><AppIcon name="close" :size="21" />
+          </button>
+        </view>
+      </scroll-view>
+      <view class="compose-box"><view class="chat-input-wrap"><textarea v-model="input" class="chat-input" :placeholder="store.accountId ? '问问收支，或聊聊怎么花更合适' : '问问这月的花费，或点选示例问题'" :disabled="blocked" :maxlength="200" auto-height :disable-default-padding="true" :adjust-position="true" :cursor-spacing="24" confirm-type="send" @keyboardheightchange="measureViewport" @linechange="measureViewport" @confirm="ask(input)" /></view><button class="send-message" :disabled="blocked || !input.trim()" aria-label="发送消息" @tap="ask(input)"><AppIcon name="arrow" :size="31" light /></button></view><text class="composer-note">{{ store.accountId ? '收支以账单为准，消费建议供参考' : '基于已记录的账单分析，实际收支以你的核对为准' }}</text>
+    </view>
     <view v-if="historyOpen" class="sheet-mask" @tap="historyOpen = false"><view class="sheet" @tap.stop><view class="sheet-handle" /><view class="between"><text class="sheet-title">最近的分析对话</text><button class="icon-button" aria-label="关闭历史对话" @tap="historyOpen = false"><AppIcon name="close" :size="30" /></button></view><button v-if="chat.protocol === 'v2'" class="older-turns" :disabled="busy" @tap="switchHistory">{{ legacyTab ? '返回新版对话' : '查看入口月份的旧版对话' }}</button><scroll-view scroll-y class="history-list"><button v-for="item in historyItems" :key="item.id" class="history-item" :disabled="busy" @tap="chooseHistory(item.id)"><text>{{ item.title }}</text><text>{{ monthLabel('initialMonth' in item ? item.initialMonth : item.month) }}</text></button><text v-if="!historyItems.length" class="chat-status">当前范围还没有已保存的对话</text></scroll-view><text class="welcome-note">{{ chat.protocol === 'v2' && !legacyTab ? '展示当前账本最近二十个对话，包含不同入口月份' : '展示当前账本及入口月份最近二十个对话' }}</text></view></view>
   </view>
 </template>
 
 <style scoped lang="scss">
+.active-conditions { width: 100%; margin-bottom: 12rpx; white-space: nowrap; }
+.condition-list { display: inline-flex; align-items: center; gap: 10rpx; }
+.condition { display: flex; align-items: center; gap: 7rpx; max-width: 415rpx; padding: 7rpx 13rpx; border-radius: 14rpx; color: #285e4e; background: #e8f0ea; font-size: 21rpx; }
+.condition text { overflow: hidden; text-overflow: ellipsis; }
 .chat-status { padding: 20rpx 0; font-size: 23rpx; color: #77927e; }
 .partial-note { display: flex; flex-direction: column; gap: 8rpx; margin-top: 16rpx; font-size: 22rpx; color: #946449; }
 .chat-error { padding: 20rpx; margin-bottom: 24rpx; border-radius: 16rpx; background: #f8eee5; font-size: 24rpx; color: #946449; }

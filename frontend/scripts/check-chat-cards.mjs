@@ -27,6 +27,7 @@ async function componentUrl(filename) {
 }
 const { default: ResultCard } = await import(await componentUrl(path.join(root, 'components/assistant/cards/ResultCard.vue')))
 const { followsLatest } = await import(await moduleUrl(path.join(root, 'common/services/chat-scroll.ts')))
+const { filterConditions } = await import(await moduleUrl(path.join(root, 'common/services/chat-card.ts')))
 const sample = JSON.parse(await readFile(path.join(root, 'scripts/fixtures/chat-v2-turn.json'), 'utf8'))
 const base = () => structuredClone(sample.cards[0])
 const book = { id: 'book', name: '家庭账本', kind: 'shared', members: [{ userId: 'member', name: '小林', status: 'active' }] }
@@ -75,5 +76,17 @@ await check('上滑阅读停止跟随，内容增长保持阅读位置，下滑�
   assert.equal(followsLatest(450, 1050, 1600, 500, false), true)
   assert.equal(followsLatest(1050, 1050, 1800, 500, true), true)
   assert.equal(followsLatest(0, 20, 1800, 0, false), false)
+})
+
+await check('筛选标签对应可独立清除的命令，代表账单可查看且不显示虚构合计', async () => {
+  const filters = { ...base().filters, categoryIds: ['food'], accounts: ['支付宝'] }
+  assert.deepEqual(filterConditions(filters, book), [
+    { label: '分类：餐饮', question: '取消分类筛选' },
+    { label: '账户：支付宝', question: '取消账户筛选' },
+  ])
+  const card = { ...base(), type: 'entries', factIds: [], rows: [{ entryId: 'entry', label: '午饭', date: '2026-10-27', entryType: 'expense', categoryId: 'food', account: '支付宝', creatorId: 'member', factIds: ['q1.amount'] }] }
+  const html = await render(card, [fact('q1.amount', 3800, 'cents', '账单金额', 'amount')])
+  for (const text of ['¥38.00', '本卡展示 1 笔', '查看当前账单']) assert.ok(html.includes(text), text)
+  assert.ok(!html.includes('以下合计与笔数'))
 })
 console.log(`聊天卡片与阅读检查完成：${passed} 项通过；使用真实组件渲染与模拟事实。`)

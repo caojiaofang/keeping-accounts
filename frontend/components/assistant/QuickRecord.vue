@@ -3,15 +3,17 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { useLedgerStore } from '@/store/ledger'
 import { useRecordStore } from '@/store/record'
+import { useBudgetStore } from '@/store/budget'
 import { recordExamples } from '@/common/mock/assistant'
-import type { AssistantDraft } from '@/common/mock/assistant'
-import type { RecordImage } from '@/common/types/record'
+import type { EditableRecordDraft, RecordImage } from '@/common/types/record'
+import { isUngroupedBudget } from '@/common/services/monthly-budget'
 import { chooseRecordImage, getRecordImagePrivacy } from '@/common/services/record-image'
 import { money, toast } from '@/common/utils/format'
 
 defineOptions({ options: { virtualHost: true } })
 const store = useLedgerStore()
 const record = useRecordStore()
+const budget = useBudgetStore()
 const input = ref('')
 const attachment = ref<RecordImage>()
 const choosing = ref(false)
@@ -19,7 +21,12 @@ const inputError = ref('')
 const privacyContractName = ref('')
 const anchor = ref('')
 const editingKey = ref('')
-const form = ref<AssistantDraft & { amountText: string }>()
+const form = ref<EditableRecordDraft & { amountText: string }>()
+const noBudget = { id: '', name: '不关联预算' }
+const budgetChoices = ref([noBudget])
+const budgetLoading = ref(false)
+const budgetError = ref('')
+const budgetReload = ref(0)
 const accounts = ['微信', '支付宝', '银行卡', '现金']
 const visibleCategories = computed(() => store.categoriesFor(form.value?.bookId || store.activeBookId, form.value?.type || 'expense'))
 const busy = computed(() => record.busy || choosing.value)
@@ -37,6 +44,33 @@ function clearComposer() {
   form.value = undefined
 }
 watch(() => [store.accountId, store.activeBookId], clearComposer, { flush: 'sync' })
+watch([editingKey, () => form.value?.bookId, () => form.value?.date.slice(0, 7), () => form.value?.type, budgetReload],
+  async ([key, bookId, month, type], _, onCleanup) => {
+    let active = true
+    onCleanup(() => { active = false })
+    budgetChoices.value = [noBudget]
+    budgetLoading.value = false
+    budgetError.value = ''
+    if (!key || !month || type !== 'expense') return
+    const book = store.books.find(item => item.id === bookId)
+    if (!book) return
+    budgetLoading.value = true
+    try {
+      const { plan } = await budget.apiForBook(book).monthly(month)
+      if (!active || !form.value) return
+      const groupNames = new Map(plan?.groups.filter(group => !isUngroupedBudget(group)).map(group => [group.id, group.name]))
+      const choices = plan?.items.filter(item => item.kind === 'expense').map(item => {
+        const group = groupNames.get(item.groupId)
+        return { id: item.id, name: group ? `${group} / ${item.name}` : item.name }
+      }) || []
+      budgetChoices.value = [noBudget, ...choices]
+      form.value.budgetSelection = choices.find(item => item.id === form.value?.budgetSelection?.id)
+    } catch (cause) {
+      if (active) budgetError.value = cause instanceof Error ? cause.message : '预算项目读取失败'
+    } finally {
+      if (active) budgetLoading.value = false
+    }
+  })
 watch(() => [record.messages, record.sending, record.error], async () => {
   anchor.value = ''
   await nextTick()
@@ -103,7 +137,7 @@ function startNew() {
     fail: () => toast('新对话确认弹窗未打开，请重试'),
   })
 }
-function editDraft(draft: AssistantDraft) {
+function editDraft(draft: EditableRecordDraft) {
   if (blocked.value) return
   form.value = { ...draft, amountText: (draft.amount / 100).toFixed(2) }
   editingKey.value = draft.key
@@ -112,10 +146,20 @@ function changeType(event: { detail: { value: string | number } }) {
   if (!form.value) return
   form.value.type = Number(event.detail.value) === 0 ? 'expense' : 'income'
   form.value.categoryId = store.categoriesFor(form.value.bookId, form.value.type)[0].id
+  if (form.value.type === 'income') form.value.budgetSelection = undefined
 }
 function changeCategory(event: { detail: { value: string | number } }) { if (form.value) form.value.categoryId = visibleCategories.value[Number(event.detail.value)].id }
 function changeAccount(event: { detail: { value: string | number } }) { if (form.value) { form.value.account = accounts[Number(event.detail.value)]; form.value.accountDefaulted = false } }
-function changeDate(event: { detail: { value: string } }) { if (form.value) form.value.date = event.detail.value }
+function changeDate(event: { detail: { value: string } }) {
+  if (!form.value) return
+  const date = event.detail.value
+  if (form.value.date.slice(0, 7) !== date.slice(0, 7)) form.value.budgetSelection = undefined
+  form.value.date = date
+}
+function changeBudget(event: { detail: { value: string | number } }) {
+  const choice = budgetChoices.value[Number(event.detail.value)]
+  if (form.value && choice) form.value.budgetSelection = choice.id ? choice : undefined
+}
 function changeTime(event: { detail: { value: string } }) { if (form.value) form.value.time = event.detail.value }
 function applyEdit() {
   if (!form.value || blocked.value) return
@@ -170,6 +214,8 @@ function login() { uni.navigateTo({ url: '/pages/login/index?redirect=%2Fpages%2
               <view class="between"><view class="draft-category"><view class="draft-icon" :style="{ background: store.categoryOf(draft.categoryId).color }"><AppIcon :name="store.categoryOf(draft.categoryId).icon" :size="32" /></view><view><text class="draft-category-name">{{ store.categoryOf(draft.categoryId).name }}</text><text class="draft-type">{{ draft.type === 'expense' ? '支出' : '收入' }}</text></view></view><text class="draft-amount number" :class="{ income: draft.type === 'income' }">{{ draft.type === 'expense' ? '−' : '+' }}{{ money(draft.amount) }}</text></view>
               <text class="draft-note">{{ draft.note || '未填写备注' }}</text>
               <view class="draft-meta"><text>{{ draft.date }}{{ draft.time ? ` ${draft.time}` : '' }}</text><text>{{ draft.account }}{{ draft.accountDefaulted ? '（默认）' : '' }}</text></view>
+              <button v-if="draft.type === 'expense' && draft.status === 'pending' && !message.superseded" class="draft-budget" :disabled="blocked" @tap="editDraft(draft)"><AppIcon name="wallet" :size="23" /><text>{{ draft.budgetSelection?.name || '选择预算项目' }}</text><AppIcon name="chevron" :size="20" /></button>
+              <text v-else-if="draft.budgetSelection" class="draft-meta">预算 · {{ draft.budgetSelection.name }}</text>
               <view v-if="!message.superseded && draft.status === 'pending'" class="draft-actions"><button :disabled="blocked" class="ignore-action" @tap="record.dismissDraft(draft.key)">忽略</button><button :disabled="blocked" class="edit-action" @tap="editDraft(draft)">修改</button><button :disabled="busy" class="confirm-action" @tap="confirm([draft.key])">{{ record.uncertainKeys.includes(draft.key) ? '重试保存' : '确认记账' }}</button></view>
               <view v-else class="draft-state"><AppIcon :name="draft.status === 'saved' ? 'check' : 'info'" :size="23" /><text>{{ draft.status === 'saved' ? '已保存，明细与统计已更新' : draft.status === 'dismissed' ? '已忽略，未保存到账本' : '旧草稿，以后续更新为准' }}</text></view>
             </view>
@@ -192,6 +238,10 @@ function login() { uni.navigateTo({ url: '/pages/login/index?redirect=%2Fpages%2
       <picker :range="['支出', '收入']" :value="form.type === 'expense' ? 0 : 1" @change="changeType"><view class="form-row"><text class="form-label">收支类型</text><text class="form-value">{{ form.type === 'expense' ? '支出' : '收入' }}</text><AppIcon name="chevron" :size="24" /></view></picker>
       <picker :range="visibleCategories" range-key="name" :value="visibleCategories.findIndex(item => item.id === form?.categoryId)" @change="changeCategory"><view class="form-row"><text class="form-label">分类</text><text class="form-value">{{ store.categoryOf(form.categoryId).name }}</text><AppIcon name="chevron" :size="24" /></view></picker>
       <picker mode="date" :value="form.date" start="2000-01-01" end="2100-12-31" @change="changeDate"><view class="form-row"><text class="form-label">日期</text><text class="form-value">{{ form.date }}</text><AppIcon name="chevron" :size="24" /></view></picker>
+      <template v-if="form.type === 'expense'">
+        <picker :range="budgetChoices" range-key="name" :value="Math.max(0, budgetChoices.findIndex(item => item.id === form?.budgetSelection?.id))" :disabled="budgetLoading || !!budgetError" @change="changeBudget"><view class="form-row"><text class="form-label">预算项目</text><text class="form-value">{{ budgetLoading ? '正在读取…' : form.budgetSelection?.name || (budgetError ? '暂不可用' : budgetChoices.length > 1 ? '不关联预算' : '当月无可选支出项目') }}</text><AppIcon name="chevron" :size="24" /></view></picker>
+        <view v-if="budgetError" class="error-actions"><text>{{ budgetError }}</text><button @tap="budgetReload++">重新读取</button><button v-if="form.budgetSelection" @tap="form.budgetSelection = undefined">不关联预算</button></view>
+      </template>
       <view class="form-row"><text class="form-label">时间</text><picker class="time-picker" mode="time" :value="form.time || '08:00'" @change="changeTime"><text>{{ form.time || '未指定，可选择' }}</text></picker><button v-if="form.time" class="clear-time" aria-label="清除时间" @tap="form.time = undefined"><AppIcon name="close" :size="24" /></button></view>
       <picker :range="accounts" :value="accounts.indexOf(form.account)" @change="changeAccount"><view class="form-row"><text class="form-label">账户</text><text class="form-value">{{ form.account }}</text><AppIcon name="chevron" :size="24" /></view></picker>
       <view class="form-row"><text class="form-label">备注</text><input v-model="form.note" class="edit-input" placeholder="填写备注" :maxlength="80" /></view>
@@ -235,6 +285,7 @@ function login() { uni.navigateTo({ url: '/pages/login/index?redirect=%2Fpages%2
 .income { color: #ad7c43; }
 .draft-note { display: block; font-size: 25rpx; margin-top: 21rpx; overflow-wrap: anywhere; }
 .draft-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12rpx; margin-top: 12rpx; font-size: 21rpx; color: #7a9182; }
+.draft-budget { display: flex; align-items: center; gap: 9rpx; margin: 14rpx 0 0; color: #285e4e; font-size: 22rpx; text-align: left; }
 .draft-actions { display: flex; gap: 16rpx; align-items: center; border-top: 1rpx solid #edf2ee; margin-top: 23rpx; padding-top: 18rpx; }
 .ignore-action { margin-right: auto; font-size: 23rpx; color: #829487; padding: 10rpx 4rpx; }
 .edit-action { padding: 12rpx 18rpx; color: #5b7c67; font-size: 24rpx; }

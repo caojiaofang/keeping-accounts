@@ -12,8 +12,10 @@ function author(row: ResultRowV2, book?: Book): string {
 </script>
 <template>
   <view>
-    <text class="explanation">以下合计与笔数覆盖全部匹配账单</text><FactList :facts="cardFacts(card.factIds, facts)" prominent />
-    <text class="page-count">本卡展示 {{ card.rows.length }} 笔；不是仅对下列账单求和</text>
+    <template v-if="card.factIds.length">
+      <text class="explanation">以下合计与笔数覆盖全部匹配账单</text><FactList :facts="cardFacts(card.factIds, facts)" prominent />
+    </template>
+    <text class="page-count">本卡展示 {{ card.rows.length }} 笔{{ card.factIds.length ? '；合计覆盖全部匹配记录' : '' }}</text>
     <view v-for="row in card.rows" :key="row.entryId!" class="entry">
       <text class="date">{{ row.date }} {{ row.time || '' }} · {{ row.entryType === 'income' ? '收入' : '支出' }}</text>
       <text class="title" selectable>{{ row.label }}</text><text v-if="row.detail && row.detail !== row.label" class="detail" selectable>{{ row.detail }}</text>

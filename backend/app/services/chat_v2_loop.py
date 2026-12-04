@@ -12,13 +12,12 @@ from pydantic import ValidationError
 from app.core.errors import ServiceError
 from app.integrations.chat_v2_llm import ChatModelV2, encoded
 from app.schemas.chat_v2 import (
+    AnswerPreviewV2,
     ContextEdit,
     ContextPatch,
     ContextPlanV2,
     ReferenceResolution,
     SendMessageV2,
-    SummaryArgs,
-    SummaryCall,
     ToolDecision,
     ToolResult,
 )
@@ -27,6 +26,7 @@ from app.services.chat_guidance import FOLLOW_UP_RULES, GUIDANCE_RULES, prepare_
 from app.services.chat_v2_budget_trial import budget_trial
 from app.services.chat_v2_context import ContextDraft, model_context
 from app.services.chat_v2_context_store import ContextStoreV2
+from app.services.chat_v2_monthly_budget import monthly_budget_reply
 from app.services.chat_v2_quick_summary import quick_summary
 from app.services.chat_v2_tools import ChatToolsV2
 
@@ -114,7 +114,7 @@ clarify.text 用无数值的简短中文提出具体问题或说明可聊的方�
 @dataclass(frozen=True)
 class LoopOutcomeV2:
     draft: ContextDraft
-    action: Literal["answer", "advice", "clarify", "partial", "budget_trial"]
+    action: Literal["answer", "advice", "clarify", "partial", "budget_trial", "monthly_budget"]
     answer_template: str
     tool_results: tuple[ToolResult, ...]
     missing: tuple[str, ...]
@@ -128,6 +128,7 @@ class LoopOutcomeV2:
     question: str | None = None
     suggestion_id: UUID | None = None
     follow_ups: tuple[str, ...] = ()
+    budget_preview: AnswerPreviewV2 | None = None
 
 
 def fingerprint(name, args):
@@ -173,6 +174,20 @@ class ChatLoopV2:
     async def _run(self, conversation_id, body):
         settings = self.settings
         state = await self.store.load(conversation_id)
+        plan = (
+            await self.store.resolve_suggestion(conversation_id, body)
+            if body.suggestion_id
+            else None
+        )
+        if plan is None:
+            budget = await monthly_budget_reply(
+                self.store.ledger, state.book_id, body.text, today=self.store.today, turn_id=body.id
+            )
+            if budget is not None:
+                draft = ContextDraft(conversation_id, state.version, state.context, ())
+                return LoopOutcomeV2(
+                    draft, "monthly_budget", budget.answer, (), (), 0, 0, budget_preview=budget
+                )
         if body.suggestion_id is None:
             trial = budget_trial(body.text, state.budget_trial)
             if trial is not None:
@@ -190,10 +205,7 @@ class ChatLoopV2:
             )
         )
         scope = None if quick else await self.store.model_scope(conversation_id, question=body.text)
-        plan = None
-        if body.suggestion_id:
-            plan = await self.store.resolve_suggestion(conversation_id, body)
-        elif quick:
+        if quick:
             plan = ContextPlanV2(patch=quick.patch)
         planned_by_model = plan is None
         if planned_by_model:
@@ -272,10 +284,7 @@ class ChatLoopV2:
         if quick:
             quick_decision = ToolDecision(
                 action="tool",
-                call=SummaryCall(
-                    name="summarize_entries",
-                    arguments=SummaryArgs(filters=draft.context.filters, group_by=quick.group_by),
-                ),
+                call=quick.call(draft.context),
             )
             session = None
         else:
@@ -365,7 +374,17 @@ class ChatLoopV2:
             await self._current(conversation_id, state.version)
             calls += 1
             started = time.monotonic()
-            result = await self.tools.execute(f"q{calls}", state.book_id, name, arguments)
+            if quick and (quick.explain or quick.rank):
+                result = await self.tools.execute(
+                    f"q{calls}",
+                    state.book_id,
+                    name,
+                    arguments,
+                    comparison_examples=quick.explain,
+                    top_expenses=quick.rank,
+                )
+            else:
+                result = await self.tools.execute(f"q{calls}", state.book_id, name, arguments)
             try:
                 result = ToolResult.model_validate(result.model_dump())
                 if (

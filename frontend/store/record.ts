@@ -2,8 +2,7 @@ import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { useLedgerStore } from '@/store/ledger'
 import { createExampleDrafts } from '@/common/mock/assistant'
-import type { AssistantDraft } from '@/common/mock/assistant'
-import type { RecordHistory, RecordImage, RecordInput, RecordMessage, RecordResult } from '@/common/types/record'
+import type { EditableRecordDraft, RecordHistory, RecordImage, RecordInput, RecordMessage, RecordResult } from '@/common/types/record'
 import { newId } from '@/common/utils/id'
 
 // 记账上下文只在当前页面保留，图片和聊天不写入本机缓存。
@@ -85,7 +84,13 @@ export const useRecordStore = defineStore('record', () => {
       }
       const answer: RecordMessage = { id: newId(), role: 'assistant', text: result.reply }
       if (!result.clarification) {
-        answer.drafts = result.drafts
+        const previousDrafts = new Map(pending.value.map(draft => [draft.key, draft]))
+        answer.drafts = result.drafts.map(draft => {
+          const previous = previousDrafts.get(draft.key)
+          const sameBudgetScope = draft.type === 'expense' && previous?.type === 'expense'
+            && previous.bookId === draft.bookId && previous.date.slice(0, 7) === draft.date.slice(0, 7)
+          return sameBudgetScope ? { ...draft, budgetSelection: previous.budgetSelection } : draft
+        })
         currentId.value = answer.id
       }
       messages.value.push(answer)
@@ -108,7 +113,7 @@ export const useRecordStore = defineStore('record', () => {
     return last ? send(last.text, last.image, last.messageId) : Promise.resolve(false)
   }
 
-  function editDraft(key: string, values: AssistantDraft) {
+  function editDraft(key: string, values: EditableRecordDraft) {
     if (blocked.value) return
     const draft = pending.value.find(item => item.key === key)
     if (!draft) return
@@ -136,10 +141,19 @@ export const useRecordStore = defineStore('record', () => {
         if (!draft) continue
         // 发起保存后锁定内容；响应丢失时必须使用同一 key 和原内容重试。
         if (!uncertainKeys.value.includes(key)) uncertainKeys.value.push(key)
-        const { key: requestId, status, accountDefaulted, ...entry } = draft
-        const saved = await ledger.saveEntry(entry, undefined, ledger.accountId ? requestId : undefined)
+        const { key: requestId, status, accountDefaulted, budgetSelection, ...entry } = draft
+        const selection = entry.type === 'expense' ? budgetSelection : undefined
+        let validationError = ''
+        const saved = selection
+          ? await ledger.saveEntry({ ...entry, budgetItemId: selection.id }, undefined, requestId, message => { validationError = message })
+          : await ledger.saveEntry(entry, undefined, ledger.accountId ? requestId : undefined)
         if (version !== revision) return count
         if (!saved) {
+          if (validationError || (selection && !ledger.accountId)) {
+            uncertainKeys.value = uncertainKeys.value.filter(item => item !== key)
+            error.value = validationError || '预算关联未保存，请重新选择预算项目后再试。'
+            return count
+          }
           error.value = '这笔账单尚未确认保存。请重试保存，或刷新明细核对；核对前暂时不能修改草稿。'
           return count
         }

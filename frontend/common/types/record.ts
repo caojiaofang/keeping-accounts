@@ -23,12 +23,16 @@ export interface RecordResult {
   reply: string
 }
 
+export interface EditableRecordDraft extends AssistantDraft {
+  budgetSelection?: { id: string; name: string }
+}
+
 export interface RecordMessage {
   id: string
   role: 'user' | 'assistant'
   text: string
   imagePath?: string
-  drafts?: AssistantDraft[]
+  drafts?: EditableRecordDraft[]
   superseded?: boolean
   failed?: boolean
 }

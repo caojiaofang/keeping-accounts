@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from app.core.errors import ServiceError
 from app.schemas.chat_v2 import AnswerPreviewV2, SendMessageV2, ToolResult, validate_fact_references
-from app.services.analysis import CATEGORIES, yuan
+from app.services.analysis import yuan
 from app.services.chat_guidance import prepare_guidance, validate_guidance
 from app.services.chat_v2_context import ContextDraft
 from app.services.chat_v2_loop import ChatLoopV2, LoopOutcomeV2, fingerprint
@@ -178,19 +178,18 @@ def _type_text(card, facts, ids):
             text += f"相对上期变化率为 {format_fact(values['change_rate'])}。"
         contributions = []
         for row in card.rows:
-            if (
-                row.is_other
-                or row.group_key not in CATEGORIES
-                or row.label != CATEGORIES[row.group_key][0]
-            ):
+            if row.is_other or not row.category_id:
                 continue
             fact = next(
                 (facts[fid] for fid in row.fact_ids if facts[fid].metric == "difference"), None
             )
             if fact and fact.value:
-                contributions.append(f"{CATEGORIES[row.group_key][0]} {format_fact(fact)}")
+                contributions.append((fact.value, f"{row.label} {format_fact(fact)}"))
         if contributions:
-            text += "分类差额：" + "；".join(contributions[:3]) + "。"
+            contributions.sort(
+                key=lambda item: (-item[0] if difference.value > 0 else item[0], item[1])
+            )
+            text += "分类差额：" + "；".join(label for _, label in contributions[:3]) + "。"
         text += "差额仅说明账单数值贡献，不能证明实际消费原因。"
     if card.type == "entries" and count.value:
         text += "下方为本页匹配账单，合计与笔数覆盖全部匹配记录。"
@@ -235,8 +234,10 @@ class AnswerServiceV2:
         state = await self.loop._current(
             outcome.draft.conversation_id, outcome.draft.expected_version
         )
-        if outcome.action == "budget_trial":
-            preview = AnswerPreviewV2(answer=outcome.answer_template, completeness="complete")
+        if outcome.action in ("budget_trial", "monthly_budget"):
+            preview = outcome.budget_preview or AnswerPreviewV2(
+                answer=outcome.answer_template, completeness="complete"
+            )
             await self.store.validate_preview(outcome.draft, body, preview)
             return PreparedAnswerV2(
                 outcome.draft, preview, outcome.model_requests, outcome.tool_calls, outcome.deadline
@@ -296,7 +297,7 @@ class AnswerServiceV2:
                     }
                 ),
             )
-        paragraphs = [card_text(card, facts) for card in selected[:2]]
+        paragraphs = [card_text(card, facts) for card in selected[:2] if card.fact_ids]
         if outcome.action == "clarify":
             if outcome.reference and outcome.reference.status == "clarify":
                 paragraphs = [outcome.reference.detail]

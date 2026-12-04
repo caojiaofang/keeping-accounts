@@ -41,6 +41,7 @@ from app.services.chat_v2_context import (
     initial_context,
     model_context,
 )
+from app.services.chat_v2_monthly_budget import is_budget_followup
 from app.services.chat_v2_suggestions import (
     COMPARE,
     CONTRIBUTION,
@@ -568,8 +569,8 @@ class ContextStoreV2:
                 raise ServiceError(409, "建议来源或内容不正确，请重新生成")
             suggestion_ids.add(suggestion.id)
             if suggestion.text not in TEXTS:
-                if suggestion.reference is not None or not is_conversation_question(
-                    suggestion.text
+                if suggestion.reference is not None or not (
+                    is_conversation_question(suggestion.text) or is_budget_followup(suggestion.text)
                 ):
                     raise ServiceError(409, "建议来源或内容不正确，请重新生成")
                 continue

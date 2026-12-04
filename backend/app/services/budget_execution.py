@@ -379,6 +379,7 @@ class BudgetExecutionService(BudgetFundService):
         unlinked_only=False,
         before: UUID | None = None,
         limit=20,
+        through: date | None = None,
     ) -> BudgetEntryPage:
         await self.ledger.require_book(book_id)
         if item_id:
@@ -396,6 +397,8 @@ class BudgetExecutionService(BudgetFundService):
         if month:
             start, end = month_bounds(month)
             statement = statement.where(LedgerEntry.date.between(start, end))
+        if through is not None:
+            statement = statement.where(LedgerEntry.date <= through)
         if item_id:
             statement = statement.where(active, BudgetEntryLink.project_id == item_id)
         if unlinked_only:
@@ -441,10 +444,8 @@ class BudgetExecutionService(BudgetFundService):
             **detail.model_dump(), entries=page.entries, next_entry_cursor=page.next_cursor
         )
 
-    async def month_execution(
-        self, book_id: UUID, month: str, *, snapshot_only=False
-    ) -> BudgetMonthExecution:
-        budget = await self.read_month(book_id, month, snapshot_only=snapshot_only)
+    async def month_expenses(self, book_id: UUID, month: str) -> dict[UUID | None, int]:
+        """按项目汇总账单，调用方先校验账本访问权限。"""
         start, end = month_bounds(month)
         totals = (
             await self.session.execute(
@@ -467,7 +468,14 @@ class BudgetExecutionService(BudgetFundService):
                 .group_by(BudgetEntryLink.project_id)
             )
         ).all()
-        expenses = {item_id: int(amount) for item_id, amount in totals}
+        return {item_id: int(amount) for item_id, amount in totals}
+
+    async def month_execution(
+        self, book_id: UUID, month: str, *, snapshot_only=False
+    ) -> BudgetMonthExecution:
+        budget = await self.read_month(book_id, month, snapshot_only=snapshot_only)
+        expenses = await self.month_expenses(book_id, month)
+        start, end = month_bounds(month)
         planned = {item.id: item for item in budget.plan.items} if budget.plan else {}
         now = self.now()
         today = now.astimezone(SHANGHAI).date()

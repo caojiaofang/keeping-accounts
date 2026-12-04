@@ -3,15 +3,19 @@
 import asyncio
 import copy
 import os
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import event, update
 from test_budget_execution_integration import edit_body, ledger
 from test_budget_plan_integration import local_api, run_case
+from test_chat_v2_api import BASE, MemoryRedis, events, message
 
+from app.api.deps import get_redis
 from app.core.errors import ServiceError
 from app.models.shared import BookMember
+from app.services import chat_v2
 from app.services.budget_months import BudgetMonthService
 
 pytestmark = [
@@ -322,6 +326,75 @@ async def summary_case(clock):
         assert deleted["state"] == "not_set" and deleted["budgetAmount"] is None
         assert deleted["expenseAmount"] == 17000 and deleted["remainingAmount"] is None
         assert deleted["overAmount"] is None and deleted["version"] == 2
+
+
+def test_chat_reads_saved_month_budget_after_a_linked_bill(monkeypatch):
+    async def exercise(clock):
+        monkeypatch.setattr(chat_v2, "business_today", lambda: clock["now"].date())
+        async with local_api() as api:
+            settings = api.app.state.settings.model_copy(update={"chat_v2_enabled": True})
+            api.app.state.settings = settings
+            api.app.state.llm = SimpleNamespace(settings=settings)
+            redis = MemoryRedis()
+            api.app.dependency_overrides[get_redis] = lambda: redis
+
+            plan = plan_for(api)
+            await api.request("PUT", 1, "/monthly/2026-11", monthly_body(plan), who=1)
+            linked = bill_body(api, plan["items"][0]["id"], amount=3800)
+            await ledger(api, "POST", "/entries", linked, who=1)
+            await ledger(api, "POST", "/entries", linked, who=1)
+            unlinked = await ledger(
+                api, "POST", "/entries", bill_body(api, None, amount=200), who=1
+            )
+            month = await api.request("GET", 1, "/monthly/2026-11/execution", who=1)
+            assert month["linkedExpenseTotal"] == 3800 and month["unlinkedExpenseTotal"] == 200
+
+            body = {"id": str(uuid4()), "bookId": str(api.books[1]), "initialMonth": "2026-10"}
+            conversation = await ledger(
+                api, "POST", f"{BASE.removeprefix('/api/v1')}/conversations", body, who=1
+            )
+            path = f"{BASE}/conversations/{conversation['id']}/messages/stream"
+            headers = {"Authorization": "Bearer user-1"}
+
+            async def ask(question, suggestion_id=None):
+                body = message(question)
+                if suggestion_id:
+                    body["suggestionId"] = suggestion_id
+                response = await api.client.post(path, headers=headers, json=body)
+                frames = events(response)
+                assert frames[-1]["event"] == "done", frames[-1]
+                return frames[-1]["data"]
+
+            actual = await ask("我这个月还剩多少预算？")
+            assert "2026年11月" in actual["answer"]
+            assert "预算 ¥100.00，已用 ¥40.00，剩余 ¥60.00" in actual["answer"]
+            assert "未关联预算项目的支出 ¥2.00" in actual["answer"]
+            suggestions = {item["text"]: item["id"] for item in actual["suggestions"]}
+            list_question = "2026年11月有哪些预算项目？"
+            assert "房贷" in (await ask(list_question, suggestions[list_question]))["answer"]
+            project_question = "2026年11月固定缴费 / 房贷预算还剩多少？"
+            budget_item = await ask(project_question, suggestions[project_question])
+            assert "已用 ¥38.00，剩余 ¥62.00" in budget_item["answer"]
+            assert [row["entryId"] for row in budget_item["cards"][0]["rows"]] == [linked["id"]]
+            unlinked_question = "2026年11月哪些支出没关联预算？"
+            unlinked_turn = await ask(unlinked_question, suggestions[unlinked_question])
+            assert [row["entryId"] for row in unlinked_turn["cards"][0]["rows"]] == [unlinked["id"]]
+            assert "尚未设置月预算" in (await ask("上个月预算用了多少？"))["answer"]
+
+            plan["items"][0]["monthlyAmount"] = 0
+            await api.request("PUT", 1, "/monthly/2026-11", monthly_body(plan, version=1), who=1)
+            assert (
+                "预算 ¥0.00，已用 ¥40.00，超支 ¥40.00"
+                in (await ask("本月预算还剩多少？"))["answer"]
+            )
+            assert "按你提供的金额" in (await ask("预算 600 元，已花 480 元，还剩多少？"))["answer"]
+
+            response = await api.client.post(
+                path, headers={"Authorization": "Bearer user-2"}, json=message("本月预算")
+            )
+            assert response.status_code == 404
+
+    run_case(monkeypatch, exercise)
 
 
 def test_summary_query_count_does_not_grow_with_budget_items(monkeypatch):
