@@ -176,7 +176,41 @@ function backToBooks() { uni.redirectTo({ url: '/pages/shared-books/index' }) }
     <view v-else class="empty panel"><AppIcon name="book" :size="50" /><view class="empty-title">找不到这个多人账本</view><text class="small">返回「多人账本」选择已有账本，或创建一本。</text><button class="secondary-button" @tap="backToBooks">查看多人账本</button></view>
 
     <view v-if="managing && book && owner" class="sheet-mask" @tap="managing = false"><view class="sheet" @tap.stop><view class="sheet-handle" /><view class="between"><text class="sheet-title">管理成员</text><button class="icon-button" aria-label="关闭成员管理" @tap="managing = false"><AppIcon name="close" :size="32" /></button></view><text class="sheet-description">移出成员会保留已有账单，创建者不能被移出。</text><scroll-view scroll-y class="management-list"><view v-for="member in members" :key="member.userId" class="member-row"><MemberAvatar :name="member.name" :color="member.color" :size="62" /><view class="member-info"><text>{{ member.name }}</text><text class="member-copy">{{ member.role === 'owner' ? '创建者' : '成员' }}</text></view><button v-if="store.accountId && member.role !== 'owner'" class="text-button transfer-member" :disabled="pending" @tap="lifecycle('transfer', member)">转让</button><button v-if="member.role !== 'owner' && member.userId !== userId" class="remove-member" :disabled="pending" :aria-label="`移出${member.name}`" @tap="remove(member)">移出</button><text v-else class="small muted">{{ member.userId === userId ? '我' : '创建者' }}</text></view></scroll-view><button class="secondary-button" @tap="managing = false; openInvite()">邀请新成员</button></view></view>
-    <view v-if="inviting && book && owner" class="sheet-mask" @tap="inviting = false"><view class="sheet" @tap.stop><view class="sheet-handle" /><view class="between"><text class="sheet-title">邀请家人一起记账</text><button class="icon-button" aria-label="关闭邀请" @tap="inviting = false"><AppIcon name="close" :size="32" /></button></view><text class="sheet-description">加入后可查看共同收支，新增、修改和删除任意单笔账单；整本账本仅创建者可解散。</text><view class="invitation-card"><AppIcon name="home" :size="48" /><text class="invitation-book-name">{{ book.name }}</text><text class="invitation-status">{{ invitationValid && invitation ? `${store.accountId ? '邀请' : '演示邀请'}有效至 ${localDate(new Date(invitation.expiresAt))}` : '这份邀请已失效' }}</text></view><text class="invitation-demo-copy">{{ store.accountId ? '通过下方按钮发送微信邀请卡片，对方登录并确认后加入；重新生成或撤销后旧邀请失效。' : '这是本机示例邀请，不能发送给其他微信用户。' }}</text><button v-if="store.accountId" class="primary-button preview-invite" open-type="share" :disabled="!invitationValid || pending">发送微信邀请</button><button class="secondary-button preview-invite" :disabled="!invitationValid" @tap="previewInvitation">预览邀请页面</button><view class="invitation-actions"><button class="text-button" :disabled="pending" @tap="openInvite(true)">重新生成</button><button v-if="invitationValid" class="text-button" :disabled="pending" @tap="revoke">撤销邀请</button></view></view></view>
+    <view v-if="inviting && book && owner" class="sheet-mask" @tap="inviting = false">
+      <view class="sheet invitation-sheet" @tap.stop>
+        <view class="sheet-handle" />
+        <view class="invitation-heading">
+          <text>邀请家人一起记账</text>
+          <button class="icon-button invitation-close" aria-label="关闭邀请" @tap="inviting = false">
+            <AppIcon name="close" :size="32" />
+          </button>
+        </view>
+
+        <view class="invitation-card">
+          <view class="invitation-book">
+            <view class="invitation-cover"><AppIcon name="home" :size="42" /></view>
+            <view class="invitation-book-details">
+              <text class="invitation-book-name">{{ book.name }}</text>
+              <text class="invitation-status" :class="{ expired: !invitationValid }">{{ invitationValid && invitation ? `${store.accountId ? '邀请' : '演示邀请'}有效至 ${localDate(new Date(invitation.expiresAt))}` : '这份邀请已失效' }}</text>
+            </view>
+          </view>
+          <view class="invitation-permissions">
+            <AppIcon name="shield" :size="30" />
+            <text>加入后可查看共同收支，也可新增、修改和删除任意单笔账单。只有创建者可以解散账本。</text>
+          </view>
+        </view>
+
+        <text class="invitation-note">{{ store.accountId ? '对方登录并确认后加入。重新生成或撤销后，旧邀请将失效。' : '这是本机示例邀请，不能发送给其他微信用户。' }}</text>
+        <view class="invitation-buttons">
+          <button v-if="store.accountId" class="primary-button invitation-button" open-type="share" :disabled="!invitationValid || pending">发送微信邀请</button>
+          <button class="invitation-button" :class="store.accountId ? 'secondary-button' : 'primary-button'" :disabled="!invitationValid" @tap="previewInvitation">预览邀请页面</button>
+        </view>
+        <view class="invitation-actions">
+          <button class="text-button invitation-action" :disabled="pending" @tap="openInvite(true)">重新生成</button>
+          <button v-if="invitationValid" class="text-button invitation-action invitation-revoke" :disabled="pending" @tap="revoke">撤销邀请</button>
+        </view>
+      </view>
+    </view>
     <view v-if="activityOpen" class="sheet-mask" @tap="activityOpen = false"><view class="sheet" @tap.stop><view class="sheet-handle" /><view class="between"><text class="sheet-title">操作与修改记录</text><button class="icon-button" aria-label="关闭操作记录" @tap="activityOpen = false"><AppIcon name="close" :size="30" /></button></view><scroll-view scroll-y class="activity-list"><view v-for="item in activities" :key="item.id" class="activity-row"><text>{{ actor(item) }} · {{ actionLabel(item) }}</text><text class="activity-detail">{{ changes(item) }}</text><text class="small muted">{{ activityTime(item.createdAt) }}</text></view><text v-if="activityError" class="activity-detail">{{ activityError }}</text><button v-if="activityError" class="text-button" @tap="readActivities()">重新读取</button><button v-if="moreActivities" class="text-button" :disabled="readingActivities" @tap="readActivities(true)">查看更早记录</button><text v-if="readingActivities" class="small muted">正在读取…</text><text v-else-if="!activities.length && !activityError" class="small muted">还没有操作记录</text></scroll-view></view></view>
   </view>
 </template>
@@ -219,12 +253,33 @@ function backToBooks() { uni.redirectTo({ url: '/pages/shared-books/index' }) }
 .shared-footer .primary-button { font-size: 27rpx; height: 88rpx; }
 .management-list { max-height: 48vh; margin: 20rpx 0 28rpx; }
 .remove-member { color: #ad725b; font-size: 23rpx; padding: 12rpx; }
-.invitation-card { display: flex; align-items: center; flex-direction: column; gap: 14rpx; padding: 30rpx; border-radius: 24rpx; background: #edf4ec; margin: 25rpx 0 18rpx; }
-.invitation-book-name { font-size: 30rpx; font-weight: 600; text-align: center; overflow-wrap: anywhere; }
-.invitation-status { font-size: 22rpx; color: #7b9683; }
-.invitation-demo-copy { display: block; font-size: 23rpx; line-height: 1.8; color: #8b9b8f; margin-bottom: 26rpx; }
-.preview-invite { font-size: 27rpx; }
-.invitation-actions { display: flex; justify-content: center; gap: 45rpx; margin-top: 15rpx; }
+.invitation-sheet {
+  max-height: 88vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18rpx 36rpx calc(20rpx + env(safe-area-inset-bottom));
+}
+.invitation-sheet .sheet-handle { margin-bottom: 12rpx; }
+.invitation-heading { display: flex; align-items: center; justify-content: space-between; gap: 18rpx; margin-bottom: 20rpx; font-size: 36rpx; font-weight: 600; }
+button.invitation-close { width: 88rpx; height: 88rpx; flex-shrink: 0; background: #edf3ef; }
+.invitation-card { padding: 26rpx; border: 1rpx solid #d8e7dc; border-radius: 24rpx; background: #edf4ef; }
+.invitation-book { display: flex; align-items: center; gap: 20rpx; }
+.invitation-cover { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 76rpx; height: 88rpx; border-left: 7rpx solid #bfd3c3; border-radius: 5rpx 15rpx 15rpx 5rpx; background: #dceadf; }
+.invitation-book-details { min-width: 0; }
+.invitation-book-name { display: block; font-size: 32rpx; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.invitation-status { display: block; margin-top: 7rpx; font-size: 24rpx; color: #4f705e; }
+.invitation-status.expired { color: #874d3d; }
+.invitation-permissions { display: flex; align-items: flex-start; gap: 12rpx; margin-top: 22rpx; padding-top: 18rpx; border-top: 1rpx dashed #bfd3c3; font-size: 24rpx; line-height: 1.55; color: #415d50; }
+.invitation-permissions text { min-width: 0; }
+.invitation-note { display: block; margin: 18rpx 0 24rpx; color: #556d61; font-size: 24rpx; line-height: 1.55; }
+.invitation-buttons { display: flex; flex-direction: column; gap: 12rpx; }
+button.invitation-button { width: 100%; height: 88rpx; border-radius: 20rpx; font-size: 28rpx; }
+button.invitation-button[disabled] { background: #eaf0ec; color: #657b70; }
+.invitation-actions { display: flex; justify-content: center; gap: 24rpx; margin-top: 12rpx; }
+button.invitation-action { min-height: 88rpx; justify-content: center; padding: 0 20rpx; color: #436653; font-size: 25rpx; }
+button.invitation-revoke { color: #874d3d; }
+button.invitation-action[disabled] { color: #657b70; opacity: .6; }
+button.invitation-close:focus-visible, button.invitation-button:focus-visible, button.invitation-action:focus-visible { outline: 3rpx solid #4f705e; outline-offset: 3rpx; }
 /* #ifdef H5 */
 @media (min-width: 700px) { .shared-footer { max-width: 480px; left: 50%; transform: translateX(-50%); } }
 /* #endif */
