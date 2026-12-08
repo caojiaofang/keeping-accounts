@@ -293,7 +293,7 @@ export const useLedgerStore = defineStore('ledger', () => {
       if (index < 0) { toast('这笔账单不存在'); return false }
       if (!canEditEntry(books.value.find(book => book.id === entries.value[index].bookId), entries.value[index])) { toast('你已无权修改这个账本的账单'); return false }
       if (entry.version !== undefined && entry.version !== (entries.value[index].version || 1)) { toast('账单已变化，请重新读取后修改'); return false }
-      if (entries.value[index].bookId !== entry.bookId && (targetBook?.kind === 'shared' || books.value.find(book => book.id === entries.value[index].bookId)?.kind === 'shared')) { toast('多人账本的账单不能转移到其他账本'); return false }
+      if (entries.value[index].bookId !== entry.bookId && (targetBook?.kind === 'shared' || books.value.find(book => book.id === entries.value[index].bookId)?.kind === 'shared')) { toast('家庭账本的账单不能转移到其他账本'); return false }
       entries.value[index] = { ...entries.value[index], ...entry, version: (entries.value[index].version || 1) + 1, createdBy: entries.value[index].createdBy }
     } else {
       entries.value.push({ ...entry, id: requestId || `entry-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, version: 1, createdAt: Date.now(), createdBy: DEMO_USER_ID })
@@ -381,7 +381,7 @@ export const useLedgerStore = defineStore('ledger', () => {
   }
 
   function openFamilyExample(asInvitee = false): string {
-    if (accountId.value) { toast('多人账本暂为演示，请在体验模式中查看'); return '' }
+    if (accountId.value) { toast('请在本地体验中打开示例账本'); return '' }
     const example = familyExample(asInvitee)
     if (!books.value.some(book => book.id === example.book.id)) {
       books.value.push(example.book)

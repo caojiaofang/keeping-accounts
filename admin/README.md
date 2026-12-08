@@ -60,14 +60,6 @@ npm run build
 
 ## 账号功能开关
 
-`src/features.ts` 控制账号设置与登录日志的导航和路由。开发服务器默认开启；正式构建默认关闭，发布时需显式设置。当前生产已完成对应接口及 `0005_admin` 迁移，`20261106T115227Z` 使用 `true` 构建。
+账号设置和登录日志默认启用。登录后，点击右上角「修改密码」，在账号设置中输入原密码、新密码和确认密码。改密成功后，所有管理端会话需要使用新密码重新登录。
 
-只有对应管理接口和数据库迁移完成上线后，才可在构建时显式开启：
-
-```powershell
-$env:VITE_ADMIN_ACCOUNT_FEATURES='true'
-npm run build
-Remove-Item Env:VITE_ADMIN_ACCOUNT_FEATURES
-```
-
-需要兼容原管理员后端的旧版本时，可设置 `$env:VITE_ADMIN_ACCOUNT_FEATURES='false'` 后构建。此开关在构建时决定页面范围，不能替代后端鉴权；恢复环境变量时保留调用前已有值。
+如需兼容尚未提供账号设置接口的旧后端，可在正式构建时设 `VITE_ADMIN_ACCOUNT_FEATURES=false` 隐藏相应入口。

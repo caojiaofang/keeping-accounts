@@ -14,6 +14,7 @@ watch(() => props.open, open => { if (open) value.value = props.initial })
       <view class="between"><text class="sheet-title">{{ title }}</text><button class="icon-button" aria-label="关闭" :disabled="loading" @tap="emit('close')"><AppIcon name="close" :size="34" /></button></view>
       <text v-if="description" class="sheet-description">{{ description }}</text>
       <input v-model="value" class="sheet-input" :disabled="loading" :type="numeric ? 'digit' : 'text'" :placeholder="placeholder" :maxlength="maxlength" :adjust-position="true" />
+      <slot name="fields" />
       <button class="primary-button" :disabled="loading" :loading="loading" @tap="!loading && emit('confirm', value.trim())">{{ loading ? '保存中' : '保存' }}</button>
     </view>
   </view>

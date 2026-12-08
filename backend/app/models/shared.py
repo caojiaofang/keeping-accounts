@@ -44,6 +44,26 @@ class BookInvitation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class DirectBookInvitation(Base):
+    __tablename__ = "direct_book_invitations"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'accepted', 'declined', 'revoked')", name="valid_status"
+        ),
+        CheckConstraint("invited_by <> recipient_id", name="different_accounts"),
+        Index("ix_direct_invites_inbox", "recipient_id", "created_at", "id"),
+        Index("ix_direct_invites_book", "book_id", "created_at", "id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    book_id: Mapped[UUID] = mapped_column(ForeignKey("books.id"), nullable=False)
+    invited_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    recipient_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(8), server_default="pending")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class BookActivity(Base):
     __tablename__ = "book_activities"
     __table_args__ = (Index("ix_book_activities_book_created", "book_id", "created_at"),)

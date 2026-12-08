@@ -34,9 +34,28 @@ async function logout() {
       <div class="sidebar-bottom"><el-icon><Lock /></el-icon><div>数据访问受保护<small>业务数据仅支持查询</small></div></div>
     </aside>
     <div class="main-column">
-      <header class="topbar"><div class="topbar-left"><el-button class="mobile-menu" text :icon="menuOpen ? Close : Menu" aria-label="切换导航" @click="menuOpen = !menuOpen" /><span>管理后台</span><span class="breadcrumb-divider">/</span><strong>{{ route.meta.title }}</strong></div><div class="account"><span class="avatar">管</span><span>{{ auth.user?.username }}</span><el-button text :icon="SwitchButton" :loading="busy" @click="logout">退出</el-button></div></header>
+      <header class="topbar">
+        <div class="topbar-left"><el-button class="mobile-menu" text :icon="menuOpen ? Close : Menu" aria-label="切换导航" @click="menuOpen = !menuOpen" /><span>管理后台</span><span class="breadcrumb-divider">/</span><strong>{{ route.meta.title }}</strong></div>
+        <div class="account">
+          <span class="avatar">管</span>
+          <span class="account-username" :title="auth.user?.username">{{ auth.user?.username }}</span>
+          <RouterLink v-if="accountFeaturesEnabled" :to="{ name: 'account' }" class="password-link"><el-icon><Lock /></el-icon>修改密码</RouterLink>
+          <el-button text :icon="SwitchButton" :loading="busy" @click="logout">退出</el-button>
+        </div>
+      </header>
       <main class="workspace"><RouterView :key="route.path" /></main>
       <footer class="app-footer"><span>墨记 · 把日子，一笔一笔记好</span><span>北京时间 UTC+8</span></footer>
     </div>
   </div>
 </template>
+
+<style scoped>
+.account-username { max-width: min(18vw, 180px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.password-link { display: inline-flex; align-items: center; gap: 5px; padding: 8px; border-radius: 6px; color: #285e4e; white-space: nowrap; }
+.password-link:hover { background: #edf4ee; }
+.password-link:focus-visible { outline: 2px solid #285e4e; outline-offset: 2px; }
+@media (max-width: 480px) {
+  .password-link { padding: 8px 4px; }
+  .password-link .el-icon { display: none; }
+}
+</style>

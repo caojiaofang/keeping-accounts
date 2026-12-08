@@ -275,13 +275,16 @@ def test_filters_validation_and_business_mutations_are_unavailable(api):
         assert getattr(client, method)("/prod-api/users").status_code == 405
 
 
-@pytest.mark.parametrize("nickname", ["云端昵称", None])
-def test_user_list_and_detail_return_account_nickname(api, nickname):
+@pytest.mark.parametrize(
+    ("nickname", "account_handle"), [("云端昵称", "test_handle"), (None, None)]
+)
+def test_user_list_and_detail_return_account_profile(api, nickname, account_handle):
     client, _, service, _ = api
     assert login(client).status_code == 200
     user = AdminUser(
         id=uuid4(),
         nickname=nickname,
+        account_handle=account_handle,
         created_at=datetime.now(UTC),
         last_login_at=datetime.now(UTC),
         book_count=1,
@@ -294,6 +297,8 @@ def test_user_list_and_detail_return_account_nickname(api, nickname):
     assert listing.status_code == detail.status_code == 200
     assert listing.json()["items"][0]["nickname"] == nickname
     assert detail.json()["nickname"] == nickname
+    assert listing.json()["items"][0]["account_handle"] == account_handle
+    assert detail.json()["account_handle"] == account_handle
     assert "openid" not in detail.json()
 
 

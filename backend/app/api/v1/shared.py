@@ -11,17 +11,24 @@ from app.api.deps import get_db, get_redis, get_settings
 from app.api.v1.ledger import Ledger
 from app.core.config import Settings
 from app.core.errors import ServiceError
+from app.schemas.auth import AccountHandleRequest
 from app.schemas.ledger import BookResponse, MemberResponse
 from app.schemas.shared import (
     AcceptInvitation,
     ActivityResponse,
     BookVersion,
     CreateInvitation,
+    DirectInvitationDecision,
+    DirectInvitationPage,
+    DirectInvitationResponse,
     InvitationPreview,
     InvitationResponse,
     InvitationToken,
+    InviteTarget,
+    SendDirectInvitation,
     TransferBook,
 )
+from app.services.direct_invitations import DirectInvitationService
 from app.services.sessions import LOGIN_RATE_SCRIPT
 from app.services.shared import SharedBookService
 
@@ -33,6 +40,67 @@ def shared_service(ledger: Ledger, settings: Annotated[Settings, Depends(get_set
 
 
 Shared = Annotated[SharedBookService, Depends(shared_service)]
+
+
+def direct_service(shared: Shared):
+    return DirectInvitationService(shared)
+
+
+Direct = Annotated[DirectInvitationService, Depends(direct_service)]
+
+
+@router.post(
+    "/books/{book_id}/direct-invitations/lookup",
+    response_model=InviteTarget,
+    summary="创建者按完整墨记号核对受邀用户",
+)
+async def lookup_recipient(book_id: UUID, body: AccountHandleRequest, service: Direct):
+    return await service.lookup(book_id, body.account_handle)
+
+
+@router.post(
+    "/books/{book_id}/direct-invitations",
+    response_model=DirectInvitationResponse,
+    summary="向指定账号发送共同账本站内邀请",
+)
+async def send_direct_invitation(book_id: UUID, body: SendDirectInvitation, service: Direct):
+    return await service.send(book_id, body)
+
+
+@router.get(
+    "/books/{book_id}/direct-invitations",
+    response_model=DirectInvitationPage,
+    summary="创建者读取发出的站内邀请",
+)
+async def sent_invitations(book_id: UUID, service: Direct, before: UUID | None = None):
+    return await service.sent(book_id, before)
+
+
+@router.delete(
+    "/books/{book_id}/direct-invitations/{invitation_id}",
+    response_model=DirectInvitationResponse,
+    summary="创建者撤销待处理的站内邀请",
+)
+async def revoke_direct_invitation(book_id: UUID, invitation_id: UUID, service: Direct):
+    return await service.revoke(book_id, invitation_id)
+
+
+@router.get(
+    "/book-invitations/inbox", response_model=DirectInvitationPage, summary="读取收到的账本邀请"
+)
+async def inbox(service: Direct, before: UUID | None = None):
+    return await service.inbox(before)
+
+
+@router.post(
+    "/book-invitations/{invitation_id}/decision",
+    response_model=DirectInvitationResponse,
+    summary="仅受邀账号可以同意或拒绝站内邀请",
+)
+async def respond_to_invitation(
+    invitation_id: UUID, body: DirectInvitationDecision, service: Direct
+):
+    return await service.respond(invitation_id, body.decision)
 
 
 @router.get("/books/{book_id}", response_model=BookResponse, summary="读取有权限的个人或共同账本")

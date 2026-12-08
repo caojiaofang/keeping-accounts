@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
+from app.integrations.profile_avatar import MAX_AVATAR_DATA_LENGTH
+
 
 class WeChatLoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -22,6 +24,8 @@ class UserResponse(BaseModel):
     id: UUID
     openid: str
     nickname: str | None = None
+    avatar_data_url: str | None = None
+    account_handle: str
     created_at: datetime
     last_login_at: datetime
 
@@ -35,6 +39,35 @@ class UpdateProfileRequest(BaseModel):
     @classmethod
     def trim_nickname(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+
+class AccountHandleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_handle: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{5,29}$")
+
+    @field_validator("account_handle", mode="before")
+    @classmethod
+    def trim_handle(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("account_handle")
+    @classmethod
+    def canonical_handle(cls, value: str) -> str:
+        return value.lower()
+
+
+class AccountLookupResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    account_handle: str
+    nickname: str | None
+
+
+class ProfileAvatarRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    avatar_data_url: str = Field(min_length=1, max_length=MAX_AVATAR_DATA_LENGTH)
 
 
 class LoginResponse(BaseModel):

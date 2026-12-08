@@ -1,8 +1,9 @@
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import Field, SecretStr, field_validator
 
+from app.schemas.auth import AccountHandleRequest
 from app.schemas.ledger import LedgerSchema
 
 
@@ -37,6 +38,37 @@ class InvitationPreview(LedgerSchema):
     book_name: str
     inviter_name: str
     expires_at: int
+
+
+class InviteTarget(LedgerSchema):
+    user_id: UUID
+    account_handle: str
+    nickname: str | None
+
+
+class SendDirectInvitation(AccountHandleRequest, LedgerSchema):
+    id: UUID
+    recipient_id: UUID
+
+
+class DirectInvitationDecision(LedgerSchema):
+    decision: Literal["accepted", "declined"]
+
+
+class DirectInvitationResponse(LedgerSchema):
+    id: UUID
+    book_id: UUID
+    book_name: str
+    inviter_name: str
+    recipient_name: str
+    recipient_handle: str
+    status: Literal["pending", "accepted", "declined", "revoked", "expired"]
+    expires_at: int
+
+
+class DirectInvitationPage(LedgerSchema):
+    items: list[DirectInvitationResponse]
+    next_cursor: UUID | None
 
 
 class BookVersion(LedgerSchema):

@@ -5,7 +5,7 @@ import TopBar from '@/components/TopBar.vue'
 import CloudStatus from '@/components/CloudStatus.vue'
 import BottomNav from '@/components/BottomNav.vue'
 import AppIcon from '@/components/AppIcon.vue'
-import PromptSheet from '@/components/PromptSheet.vue'
+import UserAvatar from '@/components/UserAvatar.vue'
 import MonthPicker from '@/components/MonthPicker.vue'
 import FamilyBudgetCard from '@/components/FamilyBudgetCard.vue'
 import { useLedgerStore } from '@/store/ledger'
@@ -26,14 +26,7 @@ async function refreshProfile() {
 }
 onPullDownRefresh(async () => { try { await refreshProfile() } finally { uni.stopPullDownRefresh() } })
 onShow(() => { void refreshProfile() })
-const nickname = computed(() => {
-  if (!auth.user) return '认真生活的你'
-  if (auth.user.nickname) return auth.user.nickname
-  // 升级前仅保存在本机的称呼可继续显示，再次保存后写入云端。
-  try { return String(uni.getStorageSync(store.preferenceKey('nickname')) || '墨记用户') } catch { return '墨记用户' }
-})
-const nicknameOpen = ref(false)
-watch(() => auth.user?.id, () => { nicknameOpen.value = false })
+const accountHandle = computed(() => auth.user?.account_handle || '')
 const categoriesOpen = ref(false)
 const exportOpen = ref(false)
 const exportMonth = ref(store.selectedMonth)
@@ -44,14 +37,6 @@ const menuGroups = [
   [{ key: 'family-budget', title: '月度预算', icon: 'home', description: '每月额度、剩余与超支' }, { key: 'categories', title: '收支分类', icon: 'tag', description: '公共分类与账本专属分类' }, { key: 'export', title: '导出账单', icon: 'export', description: '按月导出当前账本的 Excel 文件' }],
   [{ key: 'help', title: '使用帮助', icon: 'help', description: '' }, { key: 'privacy', title: '数据与隐私', icon: 'shield', description: '' }, { key: 'about', title: '关于墨记', icon: 'info', description: 'v0.1.0' }],
 ]
-async function saveNickname(value: string) {
-  try {
-    if (!await auth.updateNickname(value)) return
-    nicknameOpen.value = false
-    toast('昵称已保存到云端')
-  } catch (cause) { toast(cause instanceof Error ? cause.message : '昵称保存失败，请重试') }
-}
-
 function openExport() {
   if (exporting.value) return
   if (!auth.ready) return toast('正在读取账本，请稍候')
@@ -91,16 +76,17 @@ function menuAction(key: string) {
   else if (key === 'categories') categoriesOpen.value = true
   else if (key === 'export') openExport()
   else if (key === 'help') uni.showModal({ title: '开始使用墨记', content: '点击底部“记一笔”录入收支；点击明细中的账单可以编辑或删除。顶部可切换月份和账本，统计页会同步展示对应数据。', showCancel: false, confirmText: '知道了', confirmColor: '#285e4e' })
-  else if (key === 'privacy') uni.showModal({ title: '数据与隐私', content: '微信登录用于识别你的账号，不获取微信头像、昵称或手机号。你主动设置的账号昵称和登录后的账本、账单、预算及分析对话保存在云端；体验数据与升级前的本机记录不会自动上传。智能记账会发送本轮文字、主动选择的图片、最近对话及待确认草稿给模型服务；图片会移除元数据，不在墨记服务端保存。记账对话只在当前页面保留，切换账号、账本或离开页面会清空，点击卡片确认后才保存账单。消费分析会按需发送统计或必要明细给模型服务；按记账人查询时，还会发送相关成员的显示名与账本内标识，用于区分谁记录了账单，不代表付款人。', showCancel: false, confirmText: '知道了', confirmColor: '#285e4e' })
+  else if (key === 'privacy') uni.showModal({ title: '数据与隐私', content: '微信登录仅用于识别你的账号。你在个人资料中主动选择并保存的头像会同步到账号。登录用户输入你的完整墨记号，可以查到你的墨记号和账号昵称。账号资料和登录后的账本、账单、预算及分析对话保存在云端。体验数据与升级前的本机记录不会自动上传。智能记账会发送本轮文字、主动选择的图片、最近对话及待确认草稿给模型服务；图片会移除元数据，不在墨记服务端保存。记账对话只在当前页面保留，切换账号、账本或离开页面会清空，点击卡片确认后才保存账单。消费分析会按需发送统计或必要明细给模型服务；按记账人查询时，还会发送相关成员的显示名与账本内标识，用于区分谁记录了账单，不代表付款人。', showCancel: false, confirmText: '知道了', confirmColor: '#285e4e' })
   else if (key === 'about') uni.showModal({ title: '墨记', content: '把日子，一笔一笔记好。\n\n版本 0.1.0\n一款简单、安静的日常记账工具。', showCancel: false, confirmText: '继续记录', confirmColor: '#285e4e' })
 }
 function reset() {
   uni.showModal({ title: '恢复演示数据？', content: '这会覆盖本机现有的账单、自建账本和预算设置。需要保留的账单请先导出。', confirmText: '恢复演示', confirmColor: '#ae674e', success: result => { if (result.confirm) { store.resetDemo(); toast('演示数据已恢复') } } })
 }
 function openAccount() {
-  if (auth.user) { if (!auth.busy) nicknameOpen.value = true }
+  if (auth.user) uni.navigateTo({ url: '/pages/account-profile/index', fail: () => toast('暂时无法打开个人资料，请重试') })
   else uni.navigateTo({ url: '/pages/login/index?redirect=%2Fpages%2Fprofile%2Findex' })
 }
+function openInbox() { uni.navigateTo({ url: '/pages/book-invitations/index' }) }
 function logout() {
   if (auth.busy) return
   uni.showModal({
@@ -124,7 +110,22 @@ function logout() {
     <TopBar title="我的" subtitle="生活有度，心里有数。" />
     <CloudStatus />
     <button v-if="store.legacyEntries.length" class="local-notice" @tap="exportLegacyEntries">升级前有 {{ store.legacyEntries.length }} 笔本机记录，尚未上传。点击导出 CSV</button>
-    <button class="profile-card" @tap="openAccount"><view class="avatar"><AppIcon name="leaf" :size="57" /><view class="avatar-dot" /></view><view class="profile-info"><view class="nickname">{{ auth.user ? nickname : '登录墨记' }}</view><view class="profile-caption">{{ auth.user ? '今天，也要好好照顾自己。' : '可自愿登录，使用云端账本与同步' }}</view><view class="local-badge"><view class="badge-dot" />{{ auth.user ? '微信已登录 · 个人账本使用云端' : '正在体验本地记账' }}</view></view><AppIcon :name="auth.user ? 'edit' : 'chevron'" :size="30" /></button>
+    <button class="profile-card" @tap="openAccount">
+      <view class="avatar"><UserAvatar :src="auth.user?.avatar_data_url" /><view class="avatar-dot" /></view>
+      <view class="profile-info">
+        <view class="nickname">{{ auth.user ? auth.displayNickname : '登录墨记' }}</view>
+        <view v-if="auth.user" class="profile-caption profile-handle">{{ accountHandle ? `墨记号 ${accountHandle}` : '墨记号待同步' }}</view>
+        <view v-else class="profile-caption">可自愿登录，使用云端账本与同步</view>
+        <view class="local-badge"><view class="badge-dot" />{{ auth.user ? '微信已登录 · 个人账本使用云端' : '正在体验本地记账' }}</view>
+      </view>
+      <AppIcon :name="auth.user ? 'edit' : 'chevron'" :size="30" />
+    </button>
+    <view v-if="auth.user" class="menu-panel panel">
+      <button class="menu-row" @tap="openInbox">
+        <view class="menu-icon"><AppIcon name="home" :size="32" /></view>
+        <text class="menu-copy menu-title">收到的账本邀请</text><AppIcon name="chevron" :size="25" />
+      </button>
+    </view>
     <view class="personal-stats panel"><view><text class="stat-value number">{{ recordedDays }}<text class="stat-unit"> 天</text></text><text class="stat-label">记过账的日子</text></view><view class="stat-divider" /><view><text class="stat-value number">{{ store.entries.length }}<text class="stat-unit"> 笔</text></text><text class="stat-label">认真记录的生活</text></view><view class="stat-divider" /><view><text class="stat-value number">{{ store.books.length }}<text class="stat-unit"> 本</text></text><text class="stat-label">专属生活账本</text></view></view>
     <FamilyBudgetCard />
     <view v-for="(group, index) in menuGroups" :key="index" class="menu-panel panel"><button v-for="item in group" :key="item.key" class="menu-row" @tap="menuAction(item.key)"><view class="menu-icon"><AppIcon :name="item.icon" :size="35" /></view><view class="menu-copy"><text class="menu-title">{{ item.title }}</text><text v-if="item.description && item.key !== 'about'" class="menu-description">{{ item.description }}</text></view><text v-if="item.key === 'about'" class="version-label">{{ item.description }}</text><AppIcon name="chevron" :size="25" /></button></view>
@@ -133,7 +134,6 @@ function logout() {
     <button v-else class="reset-button" @tap="reset">恢复演示数据</button>
     <view class="brand-footer"><text class="footer-brand">墨记</text><text>把日子，一笔一笔记好。</text></view>
     <BottomNav active="profile" />
-    <PromptSheet :open="nicknameOpen" title="怎么称呼你" description="保存后会同步到账号，下次登录继续使用" placeholder="输入昵称" :initial="nickname" :maxlength="12" :loading="auth.savingNickname" @close="nicknameOpen = false" @confirm="saveNickname" />
     <CategoryManager :open="categoriesOpen" :book-id="store.activeBookId" @close="categoriesOpen = false" />
     <view v-if="exportOpen" class="sheet-mask" @tap="!exporting && (exportOpen = false)">
       <view class="sheet" @tap.stop>
@@ -156,11 +156,12 @@ function logout() {
 
 <style scoped lang="scss">
 .profile-card { display: flex; align-items: center; width: 100%; text-align: left; gap: 25rpx; padding: 16rpx 0 33rpx; }
-.avatar { position: relative; width: 112rpx; height: 112rpx; border-radius: 38rpx; background: #deece1; display: flex; align-items: center; justify-content: center; }
+.avatar { position: relative; flex-shrink: 0; }
 .avatar-dot { position: absolute; bottom: -3rpx; right: -3rpx; width: 26rpx; height: 26rpx; background: #6b9c76; border-radius: 50%; border: 5rpx solid #f6f8f7; }
-.profile-info { flex: 1; }
+.profile-info { flex: 1; min-width: 0; }
 .nickname { font-size: 35rpx; font-weight: 600; }
 .profile-caption { font-size: 23rpx; color: #92a094; margin-top: 7rpx; }
+.profile-handle { color: #557568; overflow-wrap: anywhere; }
 .local-badge { display: flex; align-items: center; font-size: 19rpx; color: #719079; margin-top: 12rpx; }
 .local-badge .badge-dot { width: 7rpx; height: 7rpx; }
 .personal-stats { display: flex; align-items: center; padding: 30rpx 6rpx; }

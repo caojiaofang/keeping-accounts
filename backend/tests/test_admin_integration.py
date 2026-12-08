@@ -47,17 +47,20 @@ async def roundtrip():
                     service = AdminService(session)
                     before = await service.overview()
                     owner, member, removed = uuid4(), uuid4(), uuid4()
+                    account_handle = f"admin_{owner.hex[:22]}"
                     personal, shared, closed = uuid4(), uuid4(), uuid4()
                     today = datetime.now(SHANGHAI).replace(
                         hour=0, minute=0, second=0, microsecond=0
                     )
                     yesterday = today - timedelta(seconds=1)
                     for user_id in (owner, member, removed):
+                        handle = account_handle if user_id == owner else f"moji_{user_id.hex[:22]}"
                         await session.execute(
                             insert(User).values(
                                 id=user_id,
                                 wechat_app_id=config.wechat_app_id,
                                 openid=f"admin-test-{user_id}",
+                                account_handle=handle,
                                 created_at=yesterday,
                                 last_login_at=datetime.now(UTC),
                             )
@@ -121,9 +124,11 @@ async def roundtrip():
                     assert after.trend[-1].entries == before.trend[-1].entries + 1
                     user = await service.user(owner)
                     assert user.book_count == 2 and user.entry_count == 1
+                    assert user.account_handle == account_handle
                     assert "openid" not in user.model_dump()
                     users = await service.users(str(owner).upper(), 1, 20)
                     assert users.total == 1 and users.items[0].id == owner
+                    assert users.items[0].account_handle == account_handle
                     assert (await service.users("%", 1, 20)).total == 0
                     first = await service.books("", None, None, owner, 1, 2)
                     second = await service.books("", None, None, owner, 2, 2)

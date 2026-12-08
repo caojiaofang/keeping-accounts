@@ -32,7 +32,6 @@ from app.models.budget import (
     BudgetRevision,
 )
 from app.models.ledger import Book, LedgerEntry
-from app.models.user import User
 
 pytestmark = [
     pytest.mark.integration,
@@ -94,7 +93,8 @@ def migration_roundtrip(connection):
     books = [uuid4() for _ in range(3)]
     old_entry = uuid4()
     connection.execute(
-        insert(User).values(id=owner, wechat_app_id="wx0f90babab478b2b6", openid=str(owner))
+        text("INSERT INTO users (id, wechat_app_id, openid) VALUES (:id, :app_id, :openid)"),
+        {"id": owner, "app_id": "wx0f90babab478b2b6", "openid": str(owner)},
     )
     for number, book_id in enumerate(books):
         connection.execute(
@@ -119,7 +119,7 @@ def migration_roundtrip(connection):
     command.upgrade(config, "head")
     assert (
         connection.scalar(text("SELECT version_num FROM alembic_version"))
-        == "0011_savings_assistant"
+        == "0015_direct_book_invitations"
     )
     assert {"savings_workspaces", "savings_plans", "savings_mutations"} <= set(
         inspect(connection).get_table_names()

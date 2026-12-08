@@ -7,27 +7,24 @@ import MemberAvatar from '@/components/MemberAvatar.vue'
 import MonthPicker from '@/components/MonthPicker.vue'
 import EntryList from '@/components/EntryList.vue'
 import { useLedgerStore } from '@/store/ledger'
-import { activeMembers, canManageBook, canWriteBook, DEMO_USER_ID, memberTotals, validInvitation } from '@/common/services/shared-books'
+import { activeMembers, canManageBook, canWriteBook, DEMO_USER_ID, memberTotals } from '@/common/services/shared-books'
 import { localDate, money, monthLabel, toast } from '@/common/utils/format'
 import type { BookActivity, BookMember, Entry } from '@/common/types'
 import CloudStatus from '@/components/CloudStatus.vue'
-import { bookShare } from '@/common/services/share'
+import DirectInvitationSheet from '@/components/DirectInvitationSheet.vue'
+import { appShare } from '@/common/services/share'
 
 const store = useLedgerStore()
 store.hydrate()
 const bookId = ref('')
 const managing = ref(false)
 const inviting = ref(false)
-const invitationToken = ref('')
-const now = ref(Date.now())
 const memberFilter = ref('')
 const book = computed(() => store.books.find(item => item.id === bookId.value && item.kind === 'shared'))
 const members = computed(() => activeMembers(book.value))
 const owner = computed(() => canManageBook(book.value))
 const totals = computed(() => memberTotals(store.entries, bookId.value, store.selectedMonth))
 const entries = computed(() => store.entries.filter(entry => entry.bookId === bookId.value && entry.date.startsWith(store.selectedMonth) && (!memberFilter.value || entry.createdBy === memberFilter.value)))
-const invitation = computed(() => store.invitations.find(item => item.token === invitationToken.value))
-const invitationValid = computed(() => !!invitation.value && validInvitation(invitation.value, book.value, now.value))
 const previousMembers = computed(() => book.value?.members?.filter(member => member.status !== 'active') || [])
 const userId = computed(() => store.accountId || DEMO_USER_ID)
 const activityOpen = ref(false)
@@ -42,44 +39,22 @@ watch(book, current => {
   activityOpen.value = false
   inviting.value = false
   managing.value = false
-  invitationToken.value = ''
 })
 
 
 onLoad(options => { bookId.value = options?.id || '' })
 onShow(async () => {
-  now.value = Date.now()
   if (store.accountId) await store.refreshCloud()
   if (book.value) store.selectBook(bookId.value)
 })
 onPullDownRefresh(async () => { try { await store.refreshCloud() } finally { uni.stopPullDownRefresh() } })
-onShareAppMessage(options => {
-  now.value = Date.now()
-  return bookShare({ from: options.from, loggedIn: !!store.accountId, owner: owner.value, inviting: inviting.value, valid: invitationValid.value, token: invitationToken.value, bookName: book.value?.name || '' })
-})
+onShareAppMessage(appShare)
 function selectAndOpen(path: string) {
   if (!book.value) return
   store.selectBook(book.value.id)
   uni.navigateTo({ url: path })
 }
-async function openInvite(replace = false) {
-  if (pending.value) return
-  const created = await store.createInvitation(bookId.value, replace)
-  if (!created) return
-  now.value = Date.now()
-  invitationToken.value = created.token
-  inviting.value = true
-}
-function previewInvitation() {
-  now.value = Date.now()
-  if (!invitationValid.value) return toast('邀请已失效，请重新生成')
-  inviting.value = false
-  uni.navigateTo({ url: `/pages/book-invite/index?token=${encodeURIComponent(invitationToken.value)}` })
-}
-async function revoke() {
-  if (!invitation.value) return
-  if (await store.revokeInvitation(invitation.value.token)) toast(store.accountId ? '邀请已撤销' : '演示邀请已撤销')
-}
+function openInvite() { if (!pending.value) inviting.value = true }
 function remove(member: BookMember) {
   const version = book.value?.version
   uni.showModal({ title: `移出${member.name}？`, content: store.accountId ? '移出后，该成员将立即失去访问权限，已有邀请失效。历史账单和记账人会保留。' : '该成员的历史账单和记账人信息会保留，已有演示邀请同时失效。', confirmText: '移出成员', confirmColor: '#ae674e', success: async result => {
@@ -145,10 +120,10 @@ function backToBooks() { uni.redirectTo({ url: '/pages/shared-books/index' }) }
 
 <template>
   <view class="page shared-book-page">
-    <TopBar title="共同记账" subtitle="每一笔，都是一起生活的痕迹。" back />
+    <TopBar title="家庭账本" back />
     <CloudStatus />
     <template v-if="book">
-      <view class="book-heading"><view class="shared-cover"><AppIcon name="home" :size="50" /></view><view class="book-heading-copy"><text class="shared-title">{{ book.name }}</text><text class="shared-subtitle">{{ members.length }} 人共同记账 · {{ owner ? '我是创建者' : '我是成员' }}</text></view></view>
+      <view class="book-heading"><view class="shared-cover"><AppIcon name="home" :size="50" /></view><view class="book-heading-copy"><text class="shared-title">{{ book.name }}</text><text class="shared-subtitle">{{ owner ? '我是创建者' : '我是成员' }}</text></view></view>
       <view class="shared-context">
         <MonthPicker v-model="store.selectedMonth" />
         <view class="shared-context-actions">
@@ -157,10 +132,10 @@ function backToBooks() { uni.redirectTo({ url: '/pages/shared-books/index' }) }
         </view>
       </view>
       <view class="shared-summary panel"><view><text>共同支出</text><text class="summary-number number">¥{{ money(totals.expense) }}</text></view><view><text>共同收入</text><text class="summary-number number income">¥{{ money(totals.income) }}</text></view><view class="shared-balance"><text>本月结余</text><text class="number">{{ totals.balance < 0 ? '−' : '' }}¥{{ money(totals.balance) }}</text><text class="summary-count">共 {{ totals.count }} 笔</text></view></view>
-      <view class="section-head"><text class="section-title">一起记账的人</text><button v-if="owner" class="text-button manage-members" @tap="managing = true">管理成员</button><text v-else class="small muted">共同查看收支</text></view>
+      <view class="section-head"><text class="section-title">账本成员</text><button v-if="owner" class="text-button manage-members" @tap="managing = true">管理成员</button></view>
       <view class="members-panel panel">
         <view v-for="member in members" :key="member.userId" class="member-row"><MemberAvatar :name="member.name" :color="member.color" /><view class="member-info"><view class="member-name-row"><text>{{ member.name }}</text><text class="member-role">{{ member.role === 'owner' ? '创建者' : '成员' }}</text></view><text class="member-copy">本月记了 {{ memberTotals(store.entries, book.id, store.selectedMonth, member.userId).count }} 笔</text></view><text class="member-expense number">支出 ¥{{ money(memberTotals(store.entries, book.id, store.selectedMonth, member.userId).expense) }}</text></view>
-        <button v-if="owner" class="invite-member" @tap="openInvite()"><view class="invite-plus"><AppIcon name="plus" :size="28" /></view><text>邀请爱人或家人一起记</text><AppIcon name="chevron" :size="25" /></button>
+        <button v-if="owner" class="invite-member" @tap="openInvite()"><view class="invite-plus"><AppIcon name="plus" :size="28" /></view><text>邀请家人</text><AppIcon name="chevron" :size="25" /></button>
       </view>
       <text class="permission-copy">所有有效成员都可以新增、修改和删除共同账单及月度预算。创建者可以管理成员、转让和解散账本。</text>
       <view class="section-head"><text class="section-title">共同的收支</text><button class="text-button" @tap="selectAndOpen('/pages/ledger/index')">查看完整明细<AppIcon name="chevron" :size="22" /></button></view>
@@ -168,49 +143,16 @@ function backToBooks() { uni.redirectTo({ url: '/pages/shared-books/index' }) }
       <EntryList v-if="entries.length" :entries="entries" />
       <view v-else class="shared-entry-empty panel"><AppIcon name="note" :size="42" /><text>{{ memberFilter ? '这位成员本月还没有记录' : '本月还没有共同账单' }}</text><text class="small muted">{{ memberFilter ? '切换「全部成员」看看其他记录。' : '买菜或晚餐，都可以成为共同的第一笔。' }}</text></view>
       <text class="shared-demo-note">{{ store.accountId ? '共同数据保存在云端，进入页面或下拉可刷新。记账人不一定是实际付款人。' : '本地演示，成员和账单暂不跨设备同步。' }}</text>
+      <navigator v-if="!store.accountId" url="/pages/shared-books/index" class="text-button activity-link">查看家庭账本示例</navigator>
       <button v-if="store.accountId" class="text-button activity-link" @tap="readActivities()">查看操作与修改记录</button>
       <button v-if="store.accountId && !owner" class="text-button lifecycle-action" :disabled="pending" @tap="lifecycle('leave')">退出共同账本</button>
       <button v-if="store.accountId && owner" class="text-button lifecycle-action" :disabled="pending" @tap="lifecycle('close')">解散共同账本</button>
       <view class="shared-footer"><button class="primary-button" @tap="selectAndOpen('/pages/record/index')"><AppIcon name="plus" :size="30" light />记一笔共同账单</button></view>
     </template>
-    <view v-else class="empty panel"><AppIcon name="book" :size="50" /><view class="empty-title">找不到这个多人账本</view><text class="small">返回「多人账本」选择已有账本，或创建一本。</text><button class="secondary-button" @tap="backToBooks">查看多人账本</button></view>
+    <view v-else class="empty panel"><AppIcon name="book" :size="50" /><view class="empty-title">找不到这个家庭账本</view><text class="small">请选择已有的家庭账本，或创建一本。</text><button class="secondary-button" @tap="backToBooks">查看家庭账本</button></view>
 
     <view v-if="managing && book && owner" class="sheet-mask" @tap="managing = false"><view class="sheet" @tap.stop><view class="sheet-handle" /><view class="between"><text class="sheet-title">管理成员</text><button class="icon-button" aria-label="关闭成员管理" @tap="managing = false"><AppIcon name="close" :size="32" /></button></view><text class="sheet-description">移出成员会保留已有账单，创建者不能被移出。</text><scroll-view scroll-y class="management-list"><view v-for="member in members" :key="member.userId" class="member-row"><MemberAvatar :name="member.name" :color="member.color" :size="62" /><view class="member-info"><text>{{ member.name }}</text><text class="member-copy">{{ member.role === 'owner' ? '创建者' : '成员' }}</text></view><button v-if="store.accountId && member.role !== 'owner'" class="text-button transfer-member" :disabled="pending" @tap="lifecycle('transfer', member)">转让</button><button v-if="member.role !== 'owner' && member.userId !== userId" class="remove-member" :disabled="pending" :aria-label="`移出${member.name}`" @tap="remove(member)">移出</button><text v-else class="small muted">{{ member.userId === userId ? '我' : '创建者' }}</text></view></scroll-view><button class="secondary-button" @tap="managing = false; openInvite()">邀请新成员</button></view></view>
-    <view v-if="inviting && book && owner" class="sheet-mask" @tap="inviting = false">
-      <view class="sheet invitation-sheet" @tap.stop>
-        <view class="sheet-handle" />
-        <view class="invitation-heading">
-          <text>邀请家人一起记账</text>
-          <button class="icon-button invitation-close" aria-label="关闭邀请" @tap="inviting = false">
-            <AppIcon name="close" :size="32" />
-          </button>
-        </view>
-
-        <view class="invitation-card">
-          <view class="invitation-book">
-            <view class="invitation-cover"><AppIcon name="home" :size="42" /></view>
-            <view class="invitation-book-details">
-              <text class="invitation-book-name">{{ book.name }}</text>
-              <text class="invitation-status" :class="{ expired: !invitationValid }">{{ invitationValid && invitation ? `${store.accountId ? '邀请' : '演示邀请'}有效至 ${localDate(new Date(invitation.expiresAt))}` : '这份邀请已失效' }}</text>
-            </view>
-          </view>
-          <view class="invitation-permissions">
-            <AppIcon name="shield" :size="30" />
-            <text>加入后可查看共同收支，也可新增、修改和删除任意单笔账单。只有创建者可以解散账本。</text>
-          </view>
-        </view>
-
-        <text class="invitation-note">{{ store.accountId ? '对方登录并确认后加入。重新生成或撤销后，旧邀请将失效。' : '这是本机示例邀请，不能发送给其他微信用户。' }}</text>
-        <view class="invitation-buttons">
-          <button v-if="store.accountId" class="primary-button invitation-button" open-type="share" :disabled="!invitationValid || pending">发送微信邀请</button>
-          <button class="invitation-button" :class="store.accountId ? 'secondary-button' : 'primary-button'" :disabled="!invitationValid" @tap="previewInvitation">预览邀请页面</button>
-        </view>
-        <view class="invitation-actions">
-          <button class="text-button invitation-action" :disabled="pending" @tap="openInvite(true)">重新生成</button>
-          <button v-if="invitationValid" class="text-button invitation-action invitation-revoke" :disabled="pending" @tap="revoke">撤销邀请</button>
-        </view>
-      </view>
-    </view>
+    <DirectInvitationSheet v-if="inviting && book && owner" :key="book.id + (store.accountId || '')" :book-id="book.id" :book-name="book.name" @close="inviting = false" />
     <view v-if="activityOpen" class="sheet-mask" @tap="activityOpen = false"><view class="sheet" @tap.stop><view class="sheet-handle" /><view class="between"><text class="sheet-title">操作与修改记录</text><button class="icon-button" aria-label="关闭操作记录" @tap="activityOpen = false"><AppIcon name="close" :size="30" /></button></view><scroll-view scroll-y class="activity-list"><view v-for="item in activities" :key="item.id" class="activity-row"><text>{{ actor(item) }} · {{ actionLabel(item) }}</text><text class="activity-detail">{{ changes(item) }}</text><text class="small muted">{{ activityTime(item.createdAt) }}</text></view><text v-if="activityError" class="activity-detail">{{ activityError }}</text><button v-if="activityError" class="text-button" @tap="readActivities()">重新读取</button><button v-if="moreActivities" class="text-button" :disabled="readingActivities" @tap="readActivities(true)">查看更早记录</button><text v-if="readingActivities" class="small muted">正在读取…</text><text v-else-if="!activities.length && !activityError" class="small muted">还没有操作记录</text></scroll-view></view></view>
   </view>
 </template>
@@ -253,33 +195,6 @@ function backToBooks() { uni.redirectTo({ url: '/pages/shared-books/index' }) }
 .shared-footer .primary-button { font-size: 27rpx; height: 88rpx; }
 .management-list { max-height: 48vh; margin: 20rpx 0 28rpx; }
 .remove-member { color: #ad725b; font-size: 23rpx; padding: 12rpx; }
-.invitation-sheet {
-  max-height: 88vh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 18rpx 36rpx calc(20rpx + env(safe-area-inset-bottom));
-}
-.invitation-sheet .sheet-handle { margin-bottom: 12rpx; }
-.invitation-heading { display: flex; align-items: center; justify-content: space-between; gap: 18rpx; margin-bottom: 20rpx; font-size: 36rpx; font-weight: 600; }
-button.invitation-close { width: 88rpx; height: 88rpx; flex-shrink: 0; background: #edf3ef; }
-.invitation-card { padding: 26rpx; border: 1rpx solid #d8e7dc; border-radius: 24rpx; background: #edf4ef; }
-.invitation-book { display: flex; align-items: center; gap: 20rpx; }
-.invitation-cover { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 76rpx; height: 88rpx; border-left: 7rpx solid #bfd3c3; border-radius: 5rpx 15rpx 15rpx 5rpx; background: #dceadf; }
-.invitation-book-details { min-width: 0; }
-.invitation-book-name { display: block; font-size: 32rpx; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
-.invitation-status { display: block; margin-top: 7rpx; font-size: 24rpx; color: #4f705e; }
-.invitation-status.expired { color: #874d3d; }
-.invitation-permissions { display: flex; align-items: flex-start; gap: 12rpx; margin-top: 22rpx; padding-top: 18rpx; border-top: 1rpx dashed #bfd3c3; font-size: 24rpx; line-height: 1.55; color: #415d50; }
-.invitation-permissions text { min-width: 0; }
-.invitation-note { display: block; margin: 18rpx 0 24rpx; color: #556d61; font-size: 24rpx; line-height: 1.55; }
-.invitation-buttons { display: flex; flex-direction: column; gap: 12rpx; }
-button.invitation-button { width: 100%; height: 88rpx; border-radius: 20rpx; font-size: 28rpx; }
-button.invitation-button[disabled] { background: #eaf0ec; color: #657b70; }
-.invitation-actions { display: flex; justify-content: center; gap: 24rpx; margin-top: 12rpx; }
-button.invitation-action { min-height: 88rpx; justify-content: center; padding: 0 20rpx; color: #436653; font-size: 25rpx; }
-button.invitation-revoke { color: #874d3d; }
-button.invitation-action[disabled] { color: #657b70; opacity: .6; }
-button.invitation-close:focus-visible, button.invitation-button:focus-visible, button.invitation-action:focus-visible { outline: 3rpx solid #4f705e; outline-offset: 3rpx; }
 /* #ifdef H5 */
 @media (min-width: 700px) { .shared-footer { max-width: 480px; left: 50%; transform: translateX(-50%); } }
 /* #endif */

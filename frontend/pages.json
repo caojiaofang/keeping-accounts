@@ -49,6 +49,13 @@
       }
     },
     {
+      "path": "pages/account-profile/index",
+      "style": {
+        "navigationStyle": "default",
+        "navigationBarTitleText": "个人资料"
+      }
+    },
+    {
       "path": "pages/record/index",
       "style": {
         "navigationBarTitleText": "记一笔",
@@ -72,14 +79,14 @@
     {
       "path": "pages/shared-books/index",
       "style": {
-        "navigationBarTitleText": "多人账本",
+        "navigationBarTitleText": "家庭账本",
         "enablePullDownRefresh": true
       }
     },
     {
       "path": "pages/shared-book/index",
       "style": {
-        "navigationBarTitleText": "共同记账",
+        "navigationBarTitleText": "家庭账本",
         "enablePullDownRefresh": true
       }
     },
@@ -87,6 +94,13 @@
       "path": "pages/book-invite/index",
       "style": {
         "navigationBarTitleText": "账本邀请"
+      }
+    },
+    {
+      "path": "pages/book-invitations/index",
+      "style": {
+        "navigationBarTitleText": "收到的账本邀请",
+        "enablePullDownRefresh": true
       }
     },
     {

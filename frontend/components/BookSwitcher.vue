@@ -2,7 +2,6 @@
 import { useLedgerStore } from '@/store/ledger'
 import { ref } from 'vue'
 import AppIcon from './AppIcon.vue'
-import { activeMembers } from '@/common/services/shared-books'
 const store = useLedgerStore()
 const open = ref(false)
 function choose(id: string) { store.selectBook(id); open.value = false }
@@ -11,7 +10,7 @@ function choose(id: string) { store.selectBook(id); open.value = false }
 <template>
   <view>
     <button class="book-switcher" @tap="open = true"><AppIcon name="book" :size="27" /><text>{{ store.activeBook.name }}</text><AppIcon name="down" :size="23" /></button>
-    <view v-if="open" class="sheet-mask" @tap="open = false"><view class="sheet" @tap.stop><view class="sheet-handle" /><view class="between"><text class="sheet-title">切换账本</text><button class="icon-button" aria-label="关闭账本选择" @tap="open = false"><AppIcon name="close" :size="34" /></button></view><scroll-view scroll-y class="book-options"><button v-for="book in store.books" :key="book.id" class="book-option" @tap="choose(book.id)"><view class="option-icon" :style="{ background: book.color }"><AppIcon :name="book.icon" :size="37" /></view><view class="option-copy"><text>{{ book.name }}</text><text v-if="book.kind === 'shared'" class="option-kind">多人账本 · {{ activeMembers(book).length }} 人一起记</text></view><AppIcon v-if="book.id === store.activeBookId" name="check" :size="32" /></button></scroll-view></view></view>
+    <view v-if="open" class="sheet-mask" @tap="open = false"><view class="sheet" @tap.stop><view class="sheet-handle" /><view class="between"><text class="sheet-title">切换账本</text><button class="icon-button" aria-label="关闭账本选择" @tap="open = false"><AppIcon name="close" :size="34" /></button></view><scroll-view scroll-y class="book-options"><button v-for="book in store.books" :key="book.id" class="book-option" @tap="choose(book.id)"><view class="option-icon" :style="{ background: book.color }"><AppIcon :name="book.icon" :size="37" /></view><view class="option-copy"><text>{{ book.name }}</text><text v-if="book.kind === 'shared'" class="option-kind">家庭账本</text></view><AppIcon v-if="book.id === store.activeBookId" name="check" :size="32" /></button></scroll-view></view></view>
   </view>
 </template>
 

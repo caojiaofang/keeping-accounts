@@ -3,11 +3,10 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { moduleUrl, root } from './test-modules.mjs'
 
-const { appShare, bookShare } = await import(await moduleUrl(path.join(root, 'common/services/share.ts')))
+const { appShare } = await import(await moduleUrl(path.join(root, 'common/services/share.ts')))
 const pages = JSON.parse(await readFile(path.join(root, 'pages.json'), 'utf8')).pages
 let passed = 0
 async function check(name, action) { await action(); passed++; console.log('通过：' + name) }
-const invitation = { from: 'button', loggedIn: true, owner: true, inviting: true, valid: true, token: 's1_test-invitation', bookName: '家庭账本' }
 
 await check('普通分享始终打开首页，使用固定标题和封面，不携带当前页面参数', () => {
   const card = appShare({ token: 'private-token', bookId: 'private-book', entryId: 'private-entry' })
@@ -17,16 +16,12 @@ await check('普通分享始终打开首页，使用固定标题和封面，不�
   card.path = '/changed'
   assert.equal(appShare().path, '/pages/ledger/index')
 })
-await check('共同账本右上角分享即使存在有效邀请，也只发送小程序首页', () => {
-  assert.deepEqual(bookShare({ ...invitation, from: 'menu' }), appShare())
-})
-await check('只有有效创建者主动点击邀请按钮，才发送已编码的账本邀请', () => {
-  const result = bookShare({ ...invitation, token: 'token&extra=value' })
-  assert.equal(result.title, '邀请你加入「家庭账本」')
-  assert.equal(result.path, '/pages/book-invite/index?token=token%26extra%3Dvalue')
-  for (const change of [{ loggedIn: false }, { owner: false }, { inviting: false }, { valid: false }, { token: '' }]) {
-    assert.deepEqual(bookShare({ ...invitation, ...change }), appShare())
-  }
+await check('共同账本使用站内邀请，普通分享只发送小程序首页', async () => {
+  const source = await readFile(path.join(root, 'pages/shared-book/index.vue'), 'utf8')
+  const sheet = await readFile(path.join(root, 'components/DirectInvitationSheet.vue'), 'utf8')
+  assert.match(source, /onShareAppMessage\(appShare\)/)
+  assert.match(source, /<DirectInvitationSheet /)
+  assert.doesNotMatch(source + sheet, /open-type="share"/)
 })
 await check('所有已注册页面直接注册分享生命周期，避免仅定义辅助函数而菜单仍被禁用', async () => {
   for (const page of pages) {

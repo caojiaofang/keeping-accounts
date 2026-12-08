@@ -28,6 +28,8 @@ const { useAuthStore, AUTH_STORAGE_KEY } = await import(await moduleUrl(path.joi
 const { useLedgerStore } = await import(await moduleUrl(path.join(root, 'store/ledger.ts')))
 const { apiRequest } = await import(await moduleUrl(path.join(root, 'common/api/request.ts')))
 const { safeLoginRedirect } = await import(await moduleUrl(path.join(root, 'common/services/auth.ts')))
+const { avatarSelectionError, readWechatAvatar } = await import(await moduleUrl(path.join(root, 'common/services/profile-avatar.ts')))
+const { useDirectBookInvitations } = await import(await moduleUrl(path.join(root, 'common/services/direct-book-invitations.ts')))
 const clone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value))
 const storage = new Map()
 const sessions = new Map()
@@ -56,6 +58,24 @@ async function server(options) {
   if (pathname === '/api/v1/auth/me') {
     if (options.method === 'PUT') user.nickname = options.data.nickname
     return { statusCode: 200, data: clone(user) }
+  }
+  if (pathname === '/api/v1/auth/me/account-handle') {
+    const handle = options.data.account_handle
+    if (users.some(item => item !== user && item.account_handle === handle)) {
+      return { statusCode: 409, data: { detail: '墨记号已被使用，请换一个' } }
+    }
+    user.account_handle = handle
+    return { statusCode: 200, data: clone(user) }
+  }
+  if (pathname === '/api/v1/auth/me/avatar') {
+    user.avatar_data_url = 'data:image/jpeg;base64,/9j/2Q=='
+    return { statusCode: 200, data: clone(user) }
+  }
+  if (pathname === '/api/v1/auth/users/lookup') {
+    const found = users.find(item => item.account_handle === options.data.account_handle)
+    return found
+      ? { statusCode: 200, data: { account_handle: found.account_handle, nickname: found.nickname ?? null } }
+      : { statusCode: 404, data: { detail: '未找到该墨记号，请核对后重试' } }
   }
   if (!cloudStates.has(user.id)) cloudStates.set(user.id, { books: [{ id: `daily-${user.id}`, name: '日常账本', budget: 500000, version: 1, kind: 'personal', icon: 'leaf', color: '#e1eee7', description: '' }], entries: [] })
   const state = cloudStates.get(user.id)
@@ -108,7 +128,7 @@ globalThis.uni = {
 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 async function fresh(clear = true) {
-  if (clear) { storage.clear(); sessions.clear(); cloudStates.clear(); users.forEach(user => { delete user.nickname }); loginCount = 0; sequence = 0; codeHistory.length = 0 }
+  if (clear) { storage.clear(); sessions.clear(); cloudStates.clear(); users.forEach(user => { delete user.nickname; delete user.account_handle; delete user.avatar_data_url }); loginCount = 0; sequence = 0; codeHistory.length = 0 }
   storageFailure = false
   identity = users[0]
   handler = server
@@ -220,6 +240,107 @@ await check('昵称保存到账号后，重启、退出重登、清除缓存和�
   identity = users[0]
   await auth.login()
   assert.equal(auth.user.nickname, '其他设备的新称呼')
+})
+
+await check('修改墨记号后可按完整新号查找，重名时保留原号', async () => {
+  const { auth } = await fresh()
+  users[0].account_handle = 'owner_handle'
+  users[1].account_handle = 'guest_handle'
+  users[1].nickname = '家人'
+  await assert.rejects(auth.lookupAccount('Guest_Handle'), /先登录/)
+  await auth.login()
+  assert.deepEqual(await auth.lookupAccount('  Guest_Handle  '), { account_handle: 'guest_handle', nickname: '家人' })
+  await assert.rejects(auth.updateAccountHandle('GUEST_HANDLE'), /墨记号已被使用/)
+  assert.equal(auth.user.account_handle, 'owner_handle')
+  await assert.rejects(auth.updateAccountHandle('123456'), /英文字母开头/)
+  assert.equal(await auth.updateAccountHandle(' New-Handle '), true)
+  assert.equal(storage.get(AUTH_STORAGE_KEY).user.account_handle, 'new-handle')
+  assert.equal((await auth.lookupAccount('NEW-HANDLE')).account_handle, 'new-handle')
+  await assert.rejects(auth.lookupAccount('owner_handle'), /未找到/)
+})
+
+await check('站内邀请绑定查到的账号，切换账号后丢弃迟到的邀请列表', async () => {
+  const { auth } = await fresh()
+  await auth.login()
+  const invitations = useDirectBookInvitations()
+  const target = { userId: users[1].id, accountHandle: 'guest_handle', nickname: '家人' }
+  let releaseInbox
+  handler = async options => {
+    const pathname = new URL(options.url).pathname
+    if (pathname.endsWith('/direct-invitations/lookup')) {
+      assert.deepEqual(options.data, { account_handle: 'guest_handle' })
+      return { statusCode: 200, data: target }
+    }
+    if (pathname.endsWith('/direct-invitations') && options.method === 'POST') {
+      assert.deepEqual(options.data, { recipientId: target.userId, accountHandle: target.accountHandle, id: 'invite-id' })
+      return { statusCode: 200, data: { id: 'invite-id', status: 'pending' } }
+    }
+    if (pathname.endsWith('/book-invitations/inbox')) {
+      return new Promise(resolve => { releaseInbox = resolve })
+    }
+    return server(options)
+  }
+  assert.deepEqual(await invitations.lookup('book-id', '  Guest_Handle  '), target)
+  assert.equal((await invitations.send('book-id', target, 'invite-id')).status, 'pending')
+  const stale = invitations.inbox()
+  await tick()
+  identity = users[1]
+  await auth.login()
+  releaseInbox({ statusCode: 200, data: { items: [{ id: 'private-invite' }], nextCursor: null } })
+  assert.equal(await stale, undefined)
+})
+
+await check('个人资料头像使用服务端压缩结果，重开后恢复且账号间隔离', async () => {
+  const { auth } = await fresh()
+  assert.equal(safeLoginRedirect('/pages/account-profile/index'), '/pages/account-profile/index')
+  const pages = JSON.parse(await readFile(path.join(root, 'pages.json'), 'utf8'))
+  const profilePage = pages.pages.find(page => page.path === 'pages/account-profile/index')
+  assert.equal(profilePage?.style.navigationStyle, 'default')
+  await auth.login()
+  const chosen = 'data:image/png;base64,iVBORw0KGgo='
+  const stored = 'data:image/jpeg;base64,/9j/2Q=='
+  handler = async options => {
+    if (new URL(options.url).pathname.endsWith('/me/avatar')) {
+      assert.equal(options.method, 'PUT')
+      assert.deepEqual(options.data, { avatar_data_url: chosen })
+    }
+    return server(options)
+  }
+  assert.equal(await auth.updateAvatar(chosen), true)
+  assert.equal(auth.user.avatar_data_url, stored)
+  assert.equal(storage.get(AUTH_STORAGE_KEY).user.avatar_data_url, stored)
+  const restarted = await fresh(false)
+  assert.equal(restarted.auth.user.avatar_data_url, stored)
+  identity = users[1]
+  await restarted.auth.login()
+  assert.equal(restarted.auth.user.avatar_data_url, undefined)
+})
+
+await check('微信临时头像先检查大小，压缩后仍超限则不读取', async () => {
+  const originalSize = 800 * 1024
+  let compressedSize = 500 * 1024
+  const reads = []
+  uni.compressImage = options => options.success({ tempFilePath: 'compressed' })
+  uni.getFileSystemManager = () => ({
+    getFileInfo: options => options.success({ size: options.filePath === 'original' ? originalSize : compressedSize }),
+    readFile: options => { reads.push(options.filePath); options.success({ data: 'iVBORw0KGgo=' }) },
+  })
+  try {
+    assert.equal(await readWechatAvatar('original'), 'data:image/png;base64,iVBORw0KGgo=')
+    compressedSize = 700 * 1024
+    await assert.rejects(readWechatAvatar('original'), /640 KB/)
+    assert.deepEqual(reads, ['compressed'])
+  } finally {
+    delete uni.compressImage
+    delete uni.getFileSystemManager
+  }
+})
+
+await check('更换头像分别提示平台声明缺失和用户隐私授权未完成，取消时不报错', () => {
+  assert.match(avatarSelectionError('chooseAvatar:fail api scope is not declared in the privacy agreement'), /尚未声明头像用途/)
+  assert.match(avatarSelectionError(undefined, 112), /尚未声明头像用途/)
+  assert.match(avatarSelectionError('chooseAvatar:fail privacy permission is not authorized'), /阅读并同意/)
+  assert.equal(avatarSelectionError('chooseAvatar:fail cancel'), '')
 })
 
 await check('昵称保存失败或响应异常时保留原值，重试成功后才更新', async () => {

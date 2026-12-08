@@ -14,7 +14,7 @@ from app.models.budget import (
 )
 from app.models.chat import ChatConversation, ChatTurn
 from app.models.ledger import Book, BookCategory, LedgerEntry
-from app.models.shared import BookActivity, BookInvitation, BookMember
+from app.models.shared import BookActivity, BookInvitation, BookMember, DirectBookInvitation
 from app.models.user import User
 
 __all__ = [
@@ -36,6 +36,7 @@ __all__ = [
     "BudgetRevision",
     "ChatConversation",
     "ChatTurn",
+    "DirectBookInvitation",
     "LedgerEntry",
     "User",
 ]

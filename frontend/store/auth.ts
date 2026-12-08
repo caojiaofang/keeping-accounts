@@ -1,12 +1,19 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { API_BASE_URL, ApiError, apiRequest, onUnauthorized } from '@/common/api/request'
-import { isAuthSession, isAuthUser, requestWeChatCode } from '@/common/services/auth'
-import type { AuthSession, AuthUser, LoginResult } from '@/common/services/auth'
+import { isAuthSession, isAuthUser, isSavedAvatar, normalizeAccountHandle, requestWeChatCode } from '@/common/services/auth'
+import type { AccountLookupResult, AuthSession, AuthUser, LoginResult } from '@/common/services/auth'
 import { useLedgerStore } from '@/store/ledger'
 
 // 按后端地址隔离凭证，开发服务与其他环境不会共用 token。
 export const AUTH_STORAGE_KEY = `moji-auth-v1:${API_BASE_URL}`
+
+const profileFields = {
+  nickname: { label: '昵称', path: '/api/v1/auth/me' },
+  account_handle: { label: '墨记号', path: '/api/v1/auth/me/account-handle' },
+  avatar_data_url: { label: '头像', path: '/api/v1/auth/me/avatar' },
+} as const
+type ProfileField = keyof typeof profileFields
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
@@ -14,10 +21,20 @@ export const useAuthStore = defineStore('auth', () => {
   const restoring = ref(false)
   const loggingIn = ref(false)
   const loggingOut = ref(false)
-  const savingNickname = ref(false)
+  const savingField = ref<ProfileField>()
+  const savingNickname = computed(() => savingField.value === 'nickname')
+  const savingAccountHandle = computed(() => savingField.value === 'account_handle')
+  const savingAvatar = computed(() => savingField.value === 'avatar_data_url')
   const error = ref('')
   const isLoggedIn = computed(() => user.value !== null)
-  const busy = computed(() => restoring.value || loggingIn.value || loggingOut.value || savingNickname.value)
+  const busy = computed(() => restoring.value || loggingIn.value || loggingOut.value || !!savingField.value)
+  const displayNickname = computed(() => {
+    if (!user.value) return '墨记用户'
+    if (user.value.nickname) return user.value.nickname
+    // 兼容升级前仅保存在本机的账号称呼。
+    try { return String(uni.getStorageSync(useLedgerStore().preferenceKey('nickname')) || '墨记用户') }
+    catch { return '墨记用户' }
+  })
   let session: AuthSession | null = null
   let revision = 0
   let restoreTask: Promise<void> | undefined
@@ -104,7 +121,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function restore(): Promise<void> {
     if (restoreTask) return restoreTask
-    if (savingNickname.value) return Promise.resolve()
+    if (savingField.value) return Promise.resolve()
     restoreTask = restoreImpl().finally(() => { restoreTask = undefined })
     return restoreTask
   }
@@ -113,7 +130,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function login(): Promise<void> {
     if (loginTask) return loginTask
-    if (restoring.value || loggingOut.value || savingNickname.value) return Promise.resolve()
+    if (restoring.value || loggingOut.value || savingField.value) return Promise.resolve()
     loginTask = (async () => {
       loggingIn.value = true
       error.value = ''
@@ -162,26 +179,68 @@ export const useAuthStore = defineStore('auth', () => {
   async function updateNickname(value: string): Promise<boolean> {
     const nickname = value.trim()
     if (!nickname || Array.from(nickname).length > 12) throw new Error('昵称需为 1 至 12 个字')
+    return saveProfileValue('nickname', nickname)
+  }
+
+  async function updateAccountHandle(value: string): Promise<boolean> {
+    return saveProfileValue('account_handle', normalizeAccountHandle(value))
+  }
+
+  async function updateAvatar(dataUrl: string): Promise<boolean> {
+    return saveProfileValue('avatar_data_url', dataUrl)
+  }
+
+  async function saveProfileValue(field: ProfileField, value: string): Promise<boolean> {
     if (busy.value) return false
-    if (!session || !user.value) throw new Error('请先登录后再修改昵称')
+    const { label, path } = profileFields[field]
+    if (!session || !user.value) throw new Error(`请先登录后再修改${label}`)
     const currentSession = session
     const version = revision
-    savingNickname.value = true
+    savingField.value = field
     try {
-      const current = await apiRequest<AuthUser>('/api/v1/auth/me', {
-        method: 'PUT', token: currentSession.accessToken, data: { nickname },
+      const current = await apiRequest<AuthUser>(path, {
+        method: 'PUT', token: currentSession.accessToken, data: { [field]: value },
       })
       if (version !== revision || session !== currentSession) return false
-      if (!isAuthUser(current) || current.id !== currentSession.user.id || current.nickname !== nickname) {
-        throw new Error('昵称保存结果异常，请刷新后重试')
+      if (!isAuthUser(current) || current.id !== currentSession.user.id) {
+        throw new Error(`${label}保存结果异常，请刷新后重试`)
+      }
+      if (field === 'avatar_data_url' ? !isSavedAvatar(current.avatar_data_url) : current[field] !== value) {
+        throw new Error(`${label}保存结果异常，请刷新后重试`)
       }
       session = { ...currentSession, user: current }
       user.value = current
-      // 云端已经提交成功，本地空间不足时仍可在下次登录校验中恢复昵称。
+      // 云端已经提交成功，本地空间不足时仍可在下次登录校验中恢复资料。
       try { uni.setStorageSync(AUTH_STORAGE_KEY, session) } catch { /* 保留原登录凭证，下次从云端读取。 */ }
       cacheNickname(current)
       return true
-    } finally { savingNickname.value = false }
+    } finally { savingField.value = undefined }
+  }
+
+  async function lookupAccount(value: string): Promise<AccountLookupResult | undefined> {
+    const account_handle = normalizeAccountHandle(value)
+    const result = await requestForAccount<AccountLookupResult>('/api/v1/auth/users/lookup', {
+      method: 'POST', data: { account_handle },
+    })
+    if (!result) return
+    if (result.account_handle !== account_handle || (result.nickname !== null && typeof result.nickname !== 'string')) {
+      throw new Error('查找结果异常，请重试')
+    }
+    return result
+  }
+
+  async function requestForAccount<T>(
+    path: string, options: Omit<Parameters<typeof apiRequest>[1], 'token'> = {},
+  ): Promise<T | undefined> {
+    const token = session?.accessToken
+    if (!token || !user.value) throw new Error('请先登录后再操作')
+    const version = revision
+    try {
+      const result = await apiRequest<T>(path, { ...options, token })
+      if (version === revision && session?.accessToken === token) return result
+    } catch (cause) {
+      if (version === revision && session?.accessToken === token) throw cause
+    }
   }
 
   function enterGuest(): void {
@@ -200,5 +259,5 @@ export const useAuthStore = defineStore('auth', () => {
     else await useLedgerStore().refreshCloud()
   }
 
-  return { user, ready, restoring, loggingIn, loggingOut, savingNickname, isLoggedIn, busy, error, bootstrap, restore, login, logout, enterGuest, updateNickname, verifyIfNeeded }
+  return { user, ready, restoring, loggingIn, loggingOut, savingNickname, savingAccountHandle, savingAvatar, isLoggedIn, busy, displayNickname, error, bootstrap, restore, login, logout, enterGuest, updateNickname, updateAccountHandle, updateAvatar, lookupAccount, requestForAccount, verifyIfNeeded }
 })

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.errors import ServiceError
 from app.models.ledger import Book
-from app.models.shared import BookActivity, BookInvitation, BookMember
+from app.models.shared import BookActivity, BookInvitation, BookMember, DirectBookInvitation
 from app.models.user import User
 from app.schemas.shared import (
     ActivityResponse,
@@ -43,8 +43,8 @@ class SharedBookService:
         ).hexdigest()
         return f"s1_{invitation_id.hex}_{signature}"
 
-    async def managed_book(self, book_id):
-        book = await self.ledger.require_book(book_id, write=True)
+    async def managed_book(self, book_id, *, write=True):
+        book = await self.ledger.require_book(book_id, write=write)
         if book.kind != "shared":
             raise ServiceError(404, "多人账本不存在或无权访问")
         self.ledger.require_owner(book)
@@ -58,7 +58,7 @@ class SharedBookService:
         if book.version != version:
             raise ServiceError(409, "账本已更新，请刷新后再操作")
 
-    async def revoke_all(self, book_id):
+    async def revoke_link_invitations(self, book_id):
         await self.session.execute(
             update(BookInvitation)
             .where(
@@ -66,6 +66,18 @@ class SharedBookService:
                 BookInvitation.revoked_at.is_(None),
             )
             .values(revoked_at=func.now())
+        )
+
+    async def revoke_all(self, book_id):
+        await self.revoke_link_invitations(book_id)
+        await self.session.execute(
+            update(DirectBookInvitation)
+            .where(
+                DirectBookInvitation.book_id == book_id,
+                DirectBookInvitation.status == "pending",
+                DirectBookInvitation.expires_at > func.now(),
+            )
+            .values(status="revoked")
         )
 
     def invitation_response(self, invitation):
@@ -105,7 +117,7 @@ class SharedBookService:
             if existing:
                 return self.invitation_response(existing)
         token = self.token(body.id)
-        await self.revoke_all(book_id)
+        await self.revoke_link_invitations(book_id)
         invitation = BookInvitation(
             id=body.id,
             book_id=book_id,
@@ -177,6 +189,12 @@ class SharedBookService:
 
     async def accept(self, token, name):
         invitation, book = await self.valid_invitation(token, write=True)
+        await self.join_member(book, invitation.id, name)
+        result = await self.ledger.describe(book)
+        await self.session.commit()
+        return result
+
+    async def join_member(self, book, invitation_id, name):
         member = await self.member(book.id, self.user_id)
         if member is None or member.status != "active":
             await self.session.execute(
@@ -200,11 +218,8 @@ class SharedBookService:
             )
             book.version += 1
             self.ledger.activity(
-                book.id, "join", self.user_id, {"invitationId": str(invitation.id)}
+                book.id, "join", self.user_id, {"invitationId": str(invitation_id)}
             )
-        result = await self.ledger.describe(book)
-        await self.session.commit()
-        return result
 
     async def remove(self, book_id, user_id, version):
         book = await self.managed_book(book_id)

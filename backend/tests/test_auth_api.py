@@ -18,6 +18,7 @@ def api():
     user = UserResponse(
         id=uuid4(),
         openid="trusted-openid",
+        account_handle="moji_test_user",
         created_at=datetime.now(UTC),
         last_login_at=datetime.now(UTC),
     )
