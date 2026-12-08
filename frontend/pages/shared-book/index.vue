@@ -13,6 +13,7 @@ import type { BookActivity, BookMember, Entry } from '@/common/types'
 import CloudStatus from '@/components/CloudStatus.vue'
 import DirectInvitationSheet from '@/components/DirectInvitationSheet.vue'
 import { appShare } from '@/common/services/share'
+import { appConfig } from '@/common/config'
 
 const store = useLedgerStore()
 store.hydrate()
@@ -46,6 +47,9 @@ onLoad(options => { bookId.value = options?.id || '' })
 onShow(async () => {
   if (store.accountId) await store.refreshCloud()
   if (book.value) store.selectBook(bookId.value)
+  if (!appConfig.familyCollaborationEnabled) {
+    uni.redirectTo({ url: book.value ? '/pages/ledger/index' : '/pages/books/index' })
+  }
 })
 onPullDownRefresh(async () => { try { await store.refreshCloud() } finally { uni.stopPullDownRefresh() } })
 onShareAppMessage(appShare)
@@ -119,7 +123,7 @@ function backToBooks() { uni.redirectTo({ url: '/pages/shared-books/index' }) }
 </script>
 
 <template>
-  <view class="page shared-book-page">
+  <view v-if="appConfig.familyCollaborationEnabled" class="page shared-book-page">
     <TopBar title="家庭账本" back />
     <CloudStatus />
     <template v-if="book">
@@ -137,8 +141,7 @@ function backToBooks() { uni.redirectTo({ url: '/pages/shared-books/index' }) }
         <view v-for="member in members" :key="member.userId" class="member-row"><MemberAvatar :name="member.name" :color="member.color" /><view class="member-info"><view class="member-name-row"><text>{{ member.name }}</text><text class="member-role">{{ member.role === 'owner' ? '创建者' : '成员' }}</text></view><text class="member-copy">本月记了 {{ memberTotals(store.entries, book.id, store.selectedMonth, member.userId).count }} 笔</text></view><text class="member-expense number">支出 ¥{{ money(memberTotals(store.entries, book.id, store.selectedMonth, member.userId).expense) }}</text></view>
         <button v-if="owner" class="invite-member" @tap="openInvite()"><view class="invite-plus"><AppIcon name="plus" :size="28" /></view><text>邀请家人</text><AppIcon name="chevron" :size="25" /></button>
       </view>
-      <text class="permission-copy">所有有效成员都可以新增、修改和删除共同账单及月度预算。创建者可以管理成员、转让和解散账本。</text>
-      <view class="section-head"><text class="section-title">共同的收支</text><button class="text-button" @tap="selectAndOpen('/pages/ledger/index')">查看完整明细<AppIcon name="chevron" :size="22" /></button></view>
+      <view class="section-head"><text class="section-title">收支</text><button class="text-button" @tap="selectAndOpen('/pages/ledger/index')">查看完整明细<AppIcon name="chevron" :size="22" /></button></view>
       <scroll-view scroll-x class="member-filters"><view class="filter-line"><button class="member-filter" :class="{ active: !memberFilter }" @tap="memberFilter = ''">全部成员</button><button v-for="member in [...members, ...previousMembers]" :key="member.userId" class="member-filter" :class="{ active: memberFilter === member.userId }" @tap="filterByMember(member.userId)">{{ member.name }}{{ member.status === 'removed' ? '（已移出）' : member.status === 'left' ? '（已退出）' : '' }}</button></view></scroll-view>
       <EntryList v-if="entries.length" :entries="entries" />
       <view v-else class="shared-entry-empty panel"><AppIcon name="note" :size="42" /><text>{{ memberFilter ? '这位成员本月还没有记录' : '本月还没有共同账单' }}</text><text class="small muted">{{ memberFilter ? '切换「全部成员」看看其他记录。' : '买菜或晚餐，都可以成为共同的第一笔。' }}</text></view>
@@ -184,7 +187,6 @@ function backToBooks() { uni.redirectTo({ url: '/pages/shared-books/index' }) }
 .invite-member { display: flex; align-items: center; gap: 15rpx; padding: 23rpx 0; width: 100%; color: #6a8a74; font-size: 24rpx; }
 .invite-member > text { flex: 1; text-align: left; }
 .invite-plus { width: 64rpx; height: 64rpx; border: 1rpx dashed #c4d6c7; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 4rpx; }
-.permission-copy { font-size: 21rpx; line-height: 1.8; color: #91a095; display: block; margin: 18rpx 5rpx 0; }
 .member-filters { width: 100%; margin-bottom: 23rpx; white-space: nowrap; }
 .filter-line { display: inline-flex; gap: 13rpx; padding: 2rpx; }
 .member-filter { border: 1rpx solid #dce5dd; color: #829989; border-radius: 99rpx; font-size: 23rpx; padding: 10rpx 22rpx; }

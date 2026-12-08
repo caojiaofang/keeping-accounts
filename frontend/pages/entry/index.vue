@@ -7,6 +7,7 @@ import type { Book, Entry } from '@/common/types'
 import { canEditEntry, entryAuthor } from '@/common/services/shared-books'
 import { money } from '@/common/utils/format'
 import { appShare } from '@/common/services/share'
+import { appConfig } from '@/common/config'
 
 onShareAppMessage(appShare)
 const store = useLedgerStore()
@@ -53,7 +54,7 @@ async function edit() {
         <view class="row"><text>分类</text><text>{{ store.categoryOf(entry.categoryId).name }}</text></view>
         <view class="row"><text>日期</text><text>{{ entry.date }} {{ entry.time || '' }}</text></view>
         <view class="row"><text>账户</text><text>{{ entry.account }}</text></view>
-        <view v-if="book.kind === 'shared'" class="row"><text>记账人</text><text>{{ entryAuthor(book, entry) }}</text></view>
+        <view v-if="appConfig.familyCollaborationEnabled && book.kind === 'shared'" class="row"><text>记账人</text><text>{{ entryAuthor(book, entry) }}</text></view>
         <view class="note"><text class="scope">备注</text><text selectable>{{ entry.note || '未填写备注' }}</text></view>
         <text class="hint">这里显示当前账单，可能与历史回答中的统计快照不同。</text>
         <button v-if="editable" class="edit" :disabled="loading" @tap="edit">编辑这笔账单</button><text v-else class="hint">你已无权修改这个账本的账单，请刷新后重试。</text>

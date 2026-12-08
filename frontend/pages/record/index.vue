@@ -14,6 +14,7 @@ import { canEditEntry, entryAuthor } from '@/common/services/shared-books'
 import type { EntryType } from '@/common/types'
 import { newId } from '@/common/utils/id'
 import { appShare } from '@/common/services/share'
+import { appConfig } from '@/common/config'
 
 onShareAppMessage(appShare)
 
@@ -168,7 +169,7 @@ function remove() {
           <view class="form-row"><AppIcon name="calendar" :size="33" /><text class="form-label">时间</text><picker class="record-time" mode="time" :value="time || '08:00'" @change="changeTime"><text>{{ time || '未指定' }}</text></picker><button v-if="time" class="clear-time" aria-label="清除时间" @tap="time = ''"><AppIcon name="close" :size="24" /></button><AppIcon v-else name="chevron" :size="23" /></view>
           <picker :range="accounts" :value="accounts.indexOf(account)" @change="changeAccount"><view class="form-row"><AppIcon name="wallet" :size="33" /><text class="form-label">账户</text><text class="form-value">{{ account }}</text><AppIcon name="chevron" :size="23" /></view></picker>
           <picker :range="store.books" range-key="name" :value="store.books.findIndex(book => book.id === bookId)" :disabled="!!editingId && activeBook.kind === 'shared'" @change="changeBook"><view class="form-row"><AppIcon name="book" :size="33" /><text class="form-label">账本</text><text class="form-value">{{ activeBook.name }}</text><AppIcon v-if="!editingId || activeBook.kind !== 'shared'" name="chevron" :size="23" /></view></picker>
-          <view v-if="activeBook.kind === 'shared'" class="form-row"><AppIcon name="user" :size="33" /><text class="form-label">记账人</text><text class="form-value">{{ recordedBy }}</text></view>
+          <view v-if="appConfig.familyCollaborationEnabled && activeBook.kind === 'shared'" class="form-row"><AppIcon name="user" :size="33" /><text class="form-label">记账人</text><text class="form-value">{{ recordedBy }}</text></view>
           <picker v-if="type === 'expense'" :range="budgetChoices" range-key="name" :value="Math.max(0, budgetChoices.findIndex(i => i.id === budgetItemId))" :disabled="budgetLoading || saving || !!budgetError" @change="budgetItemId = budgetChoices[Number($event.detail.value)].id"><view class="form-row"><AppIcon name="wallet" :size="33" /><text class="form-label">预算项目</text><text class="form-value">{{ budgetLoading ? '正在读取…' : budgetChoices.find(i => i.id === budgetItemId)?.name || '不关联预算' }}</text><AppIcon name="chevron" :size="23" /></view></picker>
           <view v-if="budgetError" class="budget-message"><text>{{ budgetError }}</text><button :disabled="budgetLoading || saving" @tap="loadBudget()">重试读取预算</button></view>
           <text v-else-if="type === 'expense' && !budgetLoading && !budgetItems.length" class="budget-message">{{ date.slice(0, 7) }} 未设置支出预算，可先在月度预算中添加项目。</text>

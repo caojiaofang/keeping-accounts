@@ -15,6 +15,7 @@ import { categories } from '@/common/data/categories'
 import { money } from '@/common/utils/format'
 import type { EntryType } from '@/common/types'
 import { appShare } from '@/common/services/share'
+import { appConfig } from '@/common/config'
 
 onShareAppMessage(appShare)
 
@@ -54,7 +55,7 @@ function openSharedBook() { uni.navigateTo({ url: `/pages/shared-book/index?id=$
     <CloudStatus />
     <view v-if="auth.ready && !auth.user" class="guest-notice"><AppIcon name="info" :size="26" /><text>{{ auth.error || '当前为本地体验，可直接记账、查看统计。体验记录仅保存在本机，不会自动转入登录账号。' }}</text></view>
     <view class="context-row"><MonthPicker v-model="store.selectedMonth" /><BookSwitcher /></view>
-    <button v-if="store.activeBook.kind === 'shared'" class="shared-ledger-link" @tap="openSharedBook"><AppIcon name="home" :size="26" /><text>家庭账本</text><text>成员与邀请</text><AppIcon name="chevron" :size="22" /></button>
+    <button v-if="appConfig.familyCollaborationEnabled && store.activeBook.kind === 'shared'" class="shared-ledger-link" @tap="openSharedBook"><AppIcon name="home" :size="26" /><text>家庭账本</text><text>成员与邀请</text><AppIcon name="chevron" :size="22" /></button>
 
     <view class="summary-card">
       <view class="summary-watermark"><AppIcon name="leaf" :size="176" /></view>

@@ -12,6 +12,7 @@ import { forgetInvitation, invitationPath, isCloudInvitation, previewInvitation,
 import { localDate, toast } from '@/common/utils/format'
 import type { InvitationPreview } from '@/common/types'
 import { appShare } from '@/common/services/share'
+import { appConfig } from '@/common/config'
 
 onShareAppMessage(appShare)
 
@@ -47,8 +48,16 @@ async function load() {
     if (version === revision) { preview.value = undefined; error.value = cause instanceof Error ? cause.message : '邀请读取失败，请重试' }
   } finally { if (version === revision) loading.value = false }
 }
-onLoad(options => { token.value = options?.token || ''; rememberInvitation(token.value) })
+onLoad(options => {
+  if (!appConfig.familyCollaborationEnabled) {
+    uni.redirectTo({ url: '/pages/books/index' })
+    return
+  }
+  token.value = options?.token || ''
+  rememberInvitation(token.value)
+})
 onShow(async () => {
+  if (!appConfig.familyCollaborationEnabled) return
   void load()
   await auth.bootstrap()
   if (store.accountId) await store.refreshCloud()
@@ -73,7 +82,7 @@ async function accept() {
     return
   }
   joining.value = true
-  const id = isExample.value ? store.openFamilyExample(true) : book.value?.id
+  const id = isExample.value ? store.openFamilyExample('invitee') : book.value?.id
   if (!id) { joining.value = false; return }
   store.selectBook(id)
   uni.redirectTo({ url: `/pages/shared-book/index?id=${encodeURIComponent(id)}`, complete: () => { joining.value = false } })
@@ -82,7 +91,7 @@ function backToBooks() { forgetInvitation(); uni.redirectTo({ url: '/pages/share
 </script>
 
 <template>
-  <view class="page page-plain invite-page">
+  <view v-if="appConfig.familyCollaborationEnabled" class="page page-plain invite-page">
     <TopBar title="账本邀请" back />
     <CloudStatus v-if="isCloudInvitation(token)" />
     <view v-if="loading" class="panel invite-preview">正在核对邀请…</view>

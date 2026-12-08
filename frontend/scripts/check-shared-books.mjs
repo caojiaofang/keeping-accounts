@@ -12,7 +12,7 @@ function check(name, action) { action(); passed++; console.log(`通过：${name}
 const fresh = () => { setActivePinia(createPinia()); const store = useLedgerStore(); store.hydrate(); return store }
 
 check('旧本地数据兼容，不自动把个人小家账本转为共享或填入新示例', () => {
-  const original = familyExample(false).entries[0]
+  const original = familyExample('owner').entries[0]
   const books = [{ id: 'legacy', name: '旧小家', budget: 50000, icon: 'home', color: '#fff', description: '个人记录' }]
   storage.set('moji-demo-v1', { entries: [{ ...original, bookId: 'legacy' }], books, activeBookId: 'legacy' })
   const store = fresh()
@@ -33,8 +33,20 @@ check('主动创建示例才写入，重复打开不重复添加成员或账单'
   assert.equal(activeMembers(store.books.find(book => book.id === id)).length, 2)
   assert.equal(store.books.find(book => book.id === 'home').kind, undefined)
 })
+check('单人示例仅有创建者和其三笔账单，重复打开或切换示例互不影响', () => {
+  storage.clear()
+  const store = fresh()
+  const singleId = store.openFamilyExample('single')
+  const fullId = store.openFamilyExample('owner')
+  assert.notEqual(singleId, fullId)
+  assert.equal(store.openFamilyExample('single'), singleId)
+  assert.deepEqual(activeMembers(store.activeBook).map(member => [member.userId, member.role]), [[DEMO_USER_ID, 'owner']])
+  assert.deepEqual(store.bookEntries.map(entry => entry.createdBy), [DEMO_USER_ID, DEMO_USER_ID, DEMO_USER_ID])
+  assert.equal(activeMembers(store.books.find(book => book.id === fullId)).length, 2)
+  storage.clear()
+})
 check('有效成员和创建者都可维护全部共同账单，非成员和失效成员无权编辑', () => {
-  const { book, entries } = familyExample(true)
+  const { book, entries } = familyExample('invitee')
   const mine = entries.find(entry => entry.createdBy === DEMO_USER_ID)
   const other = entries.find(entry => entry.createdBy !== DEMO_USER_ID)
   assert.ok(canWriteBook(book))
@@ -53,7 +65,7 @@ check('有效成员和创建者都可维护全部共同账单，非成员和失�
 })
 check('普通成员可修改、删除他人账单，保留记账人且仍不能管理账本', () => {
   const store = fresh()
-  const id = store.openFamilyExample(true)
+  const id = store.openFamilyExample('invitee')
   const other = store.entries.find(entry => entry.bookId === id && entry.createdBy === 'demo-partner')
   assert.equal(store.saveEntry({ ...other, amount: 1 }, other.id), true)
   assert.equal(store.entries.find(entry => entry.id === other.id).amount, 1)
@@ -68,7 +80,7 @@ check('普通成员可修改、删除他人账单，保留记账人且仍不能�
 })
 check('退出或移出的成员不能在 store 修改、删除共同账单', () => {
   const store = fresh()
-  const id = store.openFamilyExample(true)
+  const id = store.openFamilyExample('invitee')
   const book = store.books.find(book => book.id === id)
   const other = store.entries.find(entry => entry.bookId === id && entry.createdBy === 'demo-partner')
   for (const status of ['removed', 'left']) {
@@ -93,8 +105,8 @@ check('新账单记录本人，编辑不改记账人，不允许把共同账单�
 check('示例邀请加入幂等，保留邀请者为创建者，本人为成员', () => {
   const store = fresh()
   const count = store.entries.length
-  const id = store.openFamilyExample(true)
-  store.openFamilyExample(true)
+  const id = store.openFamilyExample('invitee')
+  store.openFamilyExample('invitee')
   assert.equal(store.entries.length, count)
   const book = store.books.find(book => book.id === id)
   assert.equal(activeMembers(book).find(member => member.userId === DEMO_USER_ID).role, 'member')

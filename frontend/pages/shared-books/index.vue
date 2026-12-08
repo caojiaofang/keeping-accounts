@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onShow, onPullDownRefresh, onShareAppMessage } from '@dcloudio/uni-app'
+import { onLoad, onShow, onPullDownRefresh, onShareAppMessage } from '@dcloudio/uni-app'
 import CloudStatus from '@/components/CloudStatus.vue'
 import TopBar from '@/components/TopBar.vue'
 import AppIcon from '@/components/AppIcon.vue'
@@ -10,13 +10,17 @@ import { useLedgerStore } from '@/store/ledger'
 import { activeMembers, canManageBook, FAMILY_INVITATION, memberTotals } from '@/common/services/shared-books'
 import { money, toast } from '@/common/utils/format'
 import { appShare } from '@/common/services/share'
+import { appConfig } from '@/common/config'
 
 onShareAppMessage(appShare)
+onLoad(() => {
+  if (!appConfig.familyCollaborationEnabled) uni.redirectTo({ url: '/pages/books/index' })
+})
 
 const store = useLedgerStore()
 store.hydrate()
 onPullDownRefresh(async () => { try { await store.refreshCloud() } finally { uni.stopPullDownRefresh() } })
-onShow(() => { void store.refreshCloud() })
+onShow(() => { if (appConfig.familyCollaborationEnabled) void store.refreshCloud() })
 const creating = ref(false)
 const sharedBooks = computed(() => store.books.filter(book => book.kind === 'shared'))
 function openBook(id: string) { uni.navigateTo({ url: `/pages/shared-book/index?id=${encodeURIComponent(id)}` }) }
@@ -34,7 +38,7 @@ function openInbox() { uni.navigateTo({ url: '/pages/book-invitations/index' }) 
 </script>
 
 <template>
-  <view class="page page-plain shared-books-page">
+  <view v-if="appConfig.familyCollaborationEnabled" class="page page-plain shared-books-page">
     <TopBar title="家庭账本" back />
     <CloudStatus />
     <view class="family-intro">

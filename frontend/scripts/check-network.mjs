@@ -38,6 +38,17 @@ await check('微信环境信息缺失或读取失败时不会退回 localhost', 
   }
 })
 
+await check('家庭账本协作只在微信正式版开启', () => {
+  for (const production of [false, true]) {
+    for (const envVersion of ['develop', 'trial', 'release', 'future', '']) {
+      const app = config({ production, account: () => ({ miniProgram: { envVersion } }) })
+      assert.equal(app.familyCollaborationEnabled, envVersion === 'release', envVersion)
+    }
+    assert.equal(config({ production, wechat: false }).familyCollaborationEnabled, false)
+    assert.equal(config({ production, account: () => { throw new Error('不可用') } }).familyCollaborationEnabled, false)
+  }
+})
+
 await check('明确开发构建使用配置的开发地址，体验与正式环境始终使用正式地址', () => {
   // 开发地址允许为 localhost、真机可访问的局域网地址或正式地址，不改写用户配置。
   for (const developmentUrl of [configuredDevelopmentUrl, localUrl, 'http://192.168.1.8:8000/']) {

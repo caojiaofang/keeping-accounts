@@ -51,17 +51,26 @@ export function memberTotals(entries: readonly Entry[], bookId: string, month: s
 }
 
 // 仅在用户主动体验时创建独立示例，不改动已有的「小家账本」。
-export function familyExample(asInvitee: boolean, now = new Date()) {
-  const book = newSharedBook(asInvitee ? '受邀家庭账本（示例）' : '家庭共同账本（示例）', asInvitee ? 'shared-joined-example' : 'shared-family-example')
-  book.description = '示例数据，仅用于体验共同记账'
-  book.members = [
-    { ...demoSelf, role: asInvitee ? 'member' : 'owner', status: 'active' },
-    { ...familyPartner, role: asInvitee ? 'owner' : 'member', status: 'active' },
-  ]
+export type FamilyExampleMode = 'owner' | 'invitee' | 'single'
+
+export function familyExample(mode: FamilyExampleMode, now = new Date()) {
+  const single = mode === 'single'
+  const asInvitee = mode === 'invitee'
+  const book = single
+    ? newSharedBook('家庭账本（示例）', 'shared-single-example')
+    : newSharedBook(asInvitee ? '受邀家庭账本（示例）' : '家庭共同账本（示例）', asInvitee ? 'shared-joined-example' : 'shared-family-example')
+  book.description = single ? '示例收支' : '示例数据，仅用于体验共同记账'
+  if (!single) {
+    book.members = [
+      { ...demoSelf, role: asInvitee ? 'member' : 'owner', status: 'active' },
+      { ...familyPartner, role: asInvitee ? 'owner' : 'member', status: 'active' },
+    ]
+  }
+  const shopperId = single ? DEMO_USER_ID : familyPartner.userId
   const records = [
-    { categoryId: 'daily', amount: 12860, note: '超市采购，一周的日常', createdBy: familyPartner.userId, type: 'expense' as const },
-    { categoryId: 'food', amount: 8600, note: '两个人的晚餐', createdBy: DEMO_USER_ID, type: 'expense' as const },
-    { categoryId: 'salary', amount: 600000, note: '本月家庭收入', createdBy: familyPartner.userId, type: 'income' as const },
+    { categoryId: 'daily', amount: 12860, note: '超市采购，一周的日常', createdBy: shopperId, type: 'expense' as const },
+    { categoryId: 'food', amount: 8600, note: single ? '晚餐' : '两个人的晚餐', createdBy: DEMO_USER_ID, type: 'expense' as const },
+    { categoryId: 'salary', amount: 600000, note: '本月家庭收入', createdBy: shopperId, type: 'income' as const },
   ]
   const entries: Entry[] = records.map((record, index) => ({ ...record, id: `${book.id}-${index}`, bookId: book.id, date: localDate(now), time: ['10:20', '18:30', '09:00'][index], account: '微信', createdAt: now.getTime() + index }))
   return { book, entries }

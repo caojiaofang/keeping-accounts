@@ -9,6 +9,7 @@ import PromptSheet from '@/components/PromptSheet.vue'
 import { useLedgerStore } from '@/store/ledger'
 import { money, toast } from '@/common/utils/format'
 import { appShare } from '@/common/services/share'
+import { appConfig } from '@/common/config'
 
 onShareAppMessage(appShare)
 
@@ -28,9 +29,16 @@ function stats(id: string) {
   return { count: store.entries.filter(entry => entry.bookId === id).length, expense: entries.filter(entry => entry.type === 'expense').reduce((sum, entry) => sum + entry.amount, 0), income: entries.filter(entry => entry.type === 'income').reduce((sum, entry) => sum + entry.amount, 0) }
 }
 function selectBook(id: string) {
-  if (store.books.find(book => book.id === id)?.kind === 'shared') { uni.navigateTo({ url: `/pages/shared-book/index?id=${encodeURIComponent(id)}` }); return }
+  if (appConfig.familyCollaborationEnabled && store.books.find(book => book.id === id)?.kind === 'shared') {
+    uni.navigateTo({ url: `/pages/shared-book/index?id=${encodeURIComponent(id)}` })
+    return
+  }
   store.selectBook(id)
   uni.redirectTo({ url: '/pages/ledger/index' })
+}
+function openExample() {
+  const id = store.openFamilyExample('single')
+  if (id) selectBook(id)
 }
 function openCreate() {
   bookType.value = 'personal'
@@ -46,7 +54,7 @@ async function createBook(name: string) {
     const id = await store.addBook(name, shared)
     if (!id) return
     creating.value = false
-    if (shared) selectBook(id)
+    if (shared && appConfig.familyCollaborationEnabled) selectBook(id)
     else toast('新账本已创建')
   } finally {
     saving.value = false
@@ -66,6 +74,7 @@ async function createBook(name: string) {
     </button>
     <button class="new-book" @tap="openCreate"><view class="new-book-icon"><AppIcon name="plus" :size="37" /></view><text>创建新账本</text><text class="new-book-copy">开启生活的新篇章</text></button>
     <view class="book-tip"><AppIcon name="shield" :size="28" /><text>每个账本的收支与预算独立统计</text></view>
+    <button v-if="!appConfig.familyCollaborationEnabled && !store.accountId" class="text-button book-example" @tap="openExample">查看家庭账本示例</button>
     <BottomNav active="books" />
     <PromptSheet :open="creating" title="创建新账本" placeholder="请输入账本名称" :maxlength="12" :loading="saving" @close="creating = false" @confirm="createBook">
       <template #fields>
@@ -106,6 +115,7 @@ async function createBook(name: string) {
 .new-book-icon { background: #e9f0e8; width: 65rpx; height: 65rpx; border-radius: 50%; display: flex; justify-content: center; align-items: center; margin-bottom: 12rpx; }
 .new-book-copy { font-size: 21rpx; color: #9aa89b; margin-top: 6rpx; }
 .book-tip { display: flex; gap: 10rpx; align-items: center; justify-content: center; font-size: 21rpx; color: #9ba69c; margin-top: 32rpx; }
+.book-example { display: block; margin: 12rpx auto 0; padding: 12rpx 20rpx; font-size: 23rpx; }
 .book-type-label { display: block; font-size: 24rpx; font-weight: 500; margin-bottom: 12rpx; }
 .book-types { display: flex; gap: 14rpx; margin-bottom: 28rpx; }
 .book-type { display: flex; flex: 1; align-items: center; gap: 8rpx; min-height: 86rpx; padding: 12rpx 16rpx; border: 1rpx solid #dfe8df; border-radius: 18rpx; font-size: 25rpx; }

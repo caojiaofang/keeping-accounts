@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { onPullDownRefresh, onShareAppMessage, onShow } from '@dcloudio/uni-app'
+import { onLoad, onPullDownRefresh, onShareAppMessage, onShow } from '@dcloudio/uni-app'
 import TopBar from '@/components/TopBar.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { useAuthStore } from '@/store/auth'
@@ -12,8 +12,12 @@ import {
 } from '@/common/services/direct-book-invitations'
 import { appShare } from '@/common/services/share'
 import { localDate, toast } from '@/common/utils/format'
+import { appConfig } from '@/common/config'
 
 onShareAppMessage(appShare)
+onLoad(() => {
+  if (!appConfig.familyCollaborationEnabled) uni.redirectTo({ url: '/pages/books/index' })
+})
 
 const auth = useAuthStore()
 const ledger = useLedgerStore()
@@ -30,7 +34,7 @@ const error = ref('')
 let revision = 0
 
 async function load(more = false) {
-  if (!auth.user || loading.value || busyItem.value || (more && !cursor.value)) return
+  if (!appConfig.familyCollaborationEnabled || !auth.user || loading.value || busyItem.value || (more && !cursor.value)) return
   const version = revision
   error.value = ''
   loading.value = true
@@ -55,7 +59,11 @@ watch(() => auth.user?.id, () => {
   error.value = ''
   void load()
 })
-onShow(async () => { await auth.bootstrap(); await load() })
+onShow(async () => {
+  if (!appConfig.familyCollaborationEnabled) return
+  await auth.bootstrap()
+  await load()
+})
 onPullDownRefresh(async () => { try { await load() } finally { uni.stopPullDownRefresh() } })
 
 async function openBook(bookId: string, version: number) {
@@ -101,7 +109,7 @@ function openLogin() {
 </script>
 
 <template>
-  <view class="page page-plain">
+  <view v-if="appConfig.familyCollaborationEnabled" class="page page-plain">
     <TopBar title="收到的账本邀请" back />
     <view v-if="!auth.ready || auth.restoring" class="panel inbox-state">正在读取账号…</view>
     <view v-else-if="!auth.user" class="panel inbox-state">

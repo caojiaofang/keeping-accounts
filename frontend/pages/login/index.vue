@@ -6,6 +6,7 @@ import { safeLoginRedirect } from '@/common/services/auth'
 import { useAuthStore } from '@/store/auth'
 import { pendingInvitationPath } from '@/common/services/invitations'
 import { appShare } from '@/common/services/share'
+import { appConfig } from '@/common/config'
 
 onShareAppMessage(appShare)
 
@@ -20,7 +21,10 @@ function finish() {
   uni.reLaunch({ url: destination.value, fail() { leaving = false } })
 }
 
-onLoad(options => { destination.value = safeLoginRedirect(options?.redirect || pendingInvitationPath()) })
+onLoad(options => {
+  const pending = appConfig.familyCollaborationEnabled ? pendingInvitationPath() : undefined
+  destination.value = safeLoginRedirect(options?.redirect || pending)
+})
 onShow(() => {
   leaving = false
   if (auth.user) finish()

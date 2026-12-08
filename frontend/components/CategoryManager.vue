@@ -7,6 +7,7 @@ import { categories } from '@/common/data/categories'
 import { canWriteBook } from '@/common/services/shared-books'
 import type { BookCategory, EntryType } from '@/common/types'
 import { toast } from '@/common/utils/format'
+import { appConfig } from '@/common/config'
 
 const props = defineProps<{ open: boolean; bookId: string }>()
 const emit = defineEmits<{ close: [] }>()
@@ -58,7 +59,7 @@ function remove(category: BookCategory) {
         <text v-if="!customCategories.length" class="empty-copy">还没有自定义分类，可以为这个账本添一个。</text>
         <view v-for="category in customCategories" :key="category.id" class="custom-row"><view class="custom-icon" :style="{ background: category.color }"><AppIcon :name="category.icon" :size="30" /></view><text class="custom-name">{{ category.name }}</text><button :disabled="locked" @tap="edit(category)">修改</button><button class="delete-button" :disabled="locked" @tap="remove(category)">删除</button></view>
       </scroll-view>
-      <text class="manager-note">自定义分类仅用于所选账本；共享账本成员可共同维护。</text>
+      <text class="manager-note">自定义分类仅用于所选账本。{{ appConfig.familyCollaborationEnabled ? '家庭账本成员可共同维护。' : '' }}</text>
     </view>
   </view>
   <PromptSheet :open="open && editorOpen" :title="editing ? '修改分类名称' : `新增${type === 'expense' ? '支出' : '收入'}分类`" :description="book?.name" placeholder="输入分类名称" :initial="editing?.name || ''" :maxlength="12" :loading="busy" @close="editorOpen = false" @confirm="save" />

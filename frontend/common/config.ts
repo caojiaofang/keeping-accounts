@@ -27,5 +27,6 @@ export const appConfig = {
   apiBaseUrl: (!isProductionBuild && envVersion === 'develop' ? DEV_BASE_URL : PROD_BASE_URL).replace(/\/+$/, ''),
   envVersion,
   envName: envNames.get(envVersion) || '未知版本',
+  familyCollaborationEnabled: envVersion === 'release',
   requestTimeout: 15000,
 }

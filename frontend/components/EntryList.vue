@@ -4,6 +4,7 @@ import type { Entry } from '@/common/types'
 import { useLedgerStore } from '@/store/ledger'
 import { dateLabel, money } from '@/common/utils/format'
 import { canEditEntry, entryAuthor, entryEditor } from '@/common/services/shared-books'
+import { appConfig } from '@/common/config'
 import AppIcon from './AppIcon.vue'
 const props = withDefaults(defineProps<{ entries: Entry[]; showDateHeadings?: boolean }>(), { showDateHeadings: true })
 const store = useLedgerStore()
@@ -14,11 +15,20 @@ const groups = computed(() => {
     return { date, entries, expense: entries.filter(entry => entry.type === 'expense').reduce((sum, entry) => sum + entry.amount, 0), income: entries.filter(entry => entry.type === 'income').reduce((sum, entry) => sum + entry.amount, 0) }
   })
 })
-function author(entry: Entry) { return entryAuthor(store.books.find(book => book.id === entry.bookId), entry) }
+function author(entry: Entry) {
+  return appConfig.familyCollaborationEnabled ? entryAuthor(store.books.find(book => book.id === entry.bookId), entry) : ''
+}
 function editor(entry: Entry) { return entryEditor(store.books.find(book => book.id === entry.bookId), entry) }
 function edit(entry: Entry) {
   if (!canEditEntry(store.books.find(book => book.id === entry.bookId), entry)) {
-    uni.showModal({ title: '共同账单详情', content: `${store.categoryOf(entry.categoryId).name} · ${entry.type === 'income' ? '收入' : '支出'} ${money(entry.amount)} 元\n${entry.date}${entry.time ? ` ${entry.time}` : ''}\n记账人：${author(entry)}\n${entry.note || entry.account}\n\n你已无权修改这个账本的账单，请刷新后重试。`, showCancel: false, confirmText: '知道了' })
+    const lines = [
+      `${store.categoryOf(entry.categoryId).name} · ${entry.type === 'income' ? '收入' : '支出'} ${money(entry.amount)} 元`,
+      `${entry.date}${entry.time ? ` ${entry.time}` : ''}`,
+    ]
+    const name = author(entry)
+    if (name) lines.push(`记账人：${name}`)
+    lines.push(entry.note || entry.account, '', '你已无权修改这个账本的账单，请刷新后重试。')
+    uni.showModal({ title: appConfig.familyCollaborationEnabled ? '共同账单详情' : '账单详情', content: lines.join('\n'), showCancel: false, confirmText: '知道了' })
     return
   }
   uni.navigateTo({ url: `/pages/record/index?id=${encodeURIComponent(entry.id)}` })

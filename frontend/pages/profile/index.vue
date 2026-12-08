@@ -14,6 +14,7 @@ import CategoryManager from '@/components/CategoryManager.vue'
 import { monthLabel, toast } from '@/common/utils/format'
 import { createBillWorkbook, openBillWorkbook } from '@/common/services/bill-export'
 import { appShare } from '@/common/services/share'
+import { appConfig } from '@/common/config'
 
 onShareAppMessage(appShare)
 
@@ -120,7 +121,7 @@ function logout() {
       </view>
       <AppIcon :name="auth.user ? 'edit' : 'chevron'" :size="30" />
     </button>
-    <view v-if="auth.user" class="menu-panel panel">
+    <view v-if="appConfig.familyCollaborationEnabled && auth.user" class="menu-panel panel">
       <button class="menu-row" @tap="openInbox">
         <view class="menu-icon"><AppIcon name="home" :size="32" /></view>
         <text class="menu-copy menu-title">收到的账本邀请</text><AppIcon name="chevron" :size="25" />

@@ -5,7 +5,7 @@ import { categories } from '@/common/data/categories'
 import { createDemoEntries, initialBooks } from '@/common/mock/ledger'
 import type { Book, BookActivity, BookInvitation, BookCategory, Entry, EntryType } from '@/common/types'
 import { localDate, toast } from '@/common/utils/format'
-import { canEditEntry, canManageBook, canWriteBook, DEMO_USER_ID, familyExample, newSharedBook, validInvitation } from '@/common/services/shared-books'
+import { canEditEntry, canManageBook, canWriteBook, DEMO_USER_ID, familyExample, newSharedBook, validInvitation, type FamilyExampleMode } from '@/common/services/shared-books'
 import { API_BASE_URL, ApiError, apiRequest } from '@/common/api/request'
 import { chatStream, chatStreamV2 } from '@/common/api/chat-stream'
 import type { ChatStreamEvent } from '@/common/types/chat'
@@ -380,9 +380,9 @@ export const useLedgerStore = defineStore('ledger', () => {
     return true
   }
 
-  function openFamilyExample(asInvitee = false): string {
+  function openFamilyExample(mode: FamilyExampleMode = 'owner'): string {
     if (accountId.value) { toast('请在本地体验中打开示例账本'); return '' }
-    const example = familyExample(asInvitee)
+    const example = familyExample(mode)
     if (!books.value.some(book => book.id === example.book.id)) {
       books.value.push(example.book)
       entries.value.push(...example.entries)
