@@ -246,6 +246,56 @@ await check('切到记账模式或离页取消流，迟到 done 不写回且 pen
   release(); assert.equal(await task, false); assert.equal(chat.turns.length, 0)
   assert.equal(await chat.read(chat.conversationId), true); assert.equal(chat.pending, undefined)
 })
+await check('停止分析保留原消息编号，重新读取可确认已保存的回答', async () => {
+  const { chat } = await fresh()
+  let release
+  streamGate = () => new Promise(resolve => { release = resolve })
+  const sending = chat.send('今天花了多少？')
+  while (!release) await tick()
+  const id = chat.pending.id
+  chat.stop()
+  assert.equal(chat.sending, false)
+  assert.equal(chat.pending.id, id)
+  assert.match(chat.error, /已停止接收/)
+  release()
+  assert.equal(await sending, false)
+  assert.equal(await chat.read(chat.conversationId), true)
+  assert.equal(chat.turns[0].id, id)
+  assert.equal(chat.pending, undefined)
+  assert.equal(modelCalls, 1)
+})
+await check('保存后的账单卡才能继续翻页，切换账本后忽略迟到的明细', async () => {
+  const { chat, ledger } = await fresh()
+  await chat.send('看明细')
+  const cid = chat.conversationId
+  const saved = conversations.get(cid).turns[0]
+  const row = {
+    entryId: randomUUID(), creatorId: users[0].id, label: '午餐', date: '2026-10-26',
+    categoryId: 'food', entryType: 'expense', account: '微信', factIds: [],
+  }
+  const card = { ...saved.cards[0], type: 'entries', rows: [row], entrySearch: { sort: 'date_desc', limit: 1 } }
+  saved.cards[0] = card
+  await chat.read(cid)
+
+  let complete
+  const page = { card: { ...card, rows: [{ ...row, entryId: randomUUID() }], entrySearch: null }, factRefs: saved.factRefs, nextCursor: null }
+  handler = options => {
+    const url = new URL(options.url)
+    if (!url.pathname.endsWith('/entries')) return server(options)
+    assert.equal(url.pathname, `${BASE}/conversations/${cid}/turns/${saved.id}/cards/${card.id}/entries`)
+    assert.equal(options.method, 'POST')
+    assert.equal(url.search, '')
+    assert.deepEqual(options.data, { cursor: 'signed' })
+    return complete ? ok(page) : new Promise(resolve => { complete = () => resolve(ok(page)) })
+  }
+  assert.equal(await chat.loadEntryPage(randomUUID(), card.id), undefined)
+  const task = chat.loadEntryPage(saved.id, card.id, 'signed')
+  while (!complete) await tick()
+  assert.deepEqual(await chat.loadEntryPage(saved.id, card.id, 'signed'), page)
+  ledger.selectBook(books[0][1].id)
+  complete()
+  assert.equal(await task, undefined)
+})
 await check('切换账号或账本清空范围、建议和预览，迟到响应被忽略', async () => {
   for (const switching of ['account', 'book']) {
     const { chat, auth, ledger } = await fresh(); let release

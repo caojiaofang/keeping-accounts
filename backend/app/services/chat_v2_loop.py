@@ -16,7 +16,9 @@ from app.schemas.chat_v2 import (
     ContextEdit,
     ContextPatch,
     ContextPlanV2,
+    QueryShapeV2,
     ReferenceResolution,
+    SearchArgs,
     SendMessageV2,
     ToolDecision,
     ToolResult,
@@ -27,7 +29,8 @@ from app.services.chat_v2_budget_trial import budget_trial
 from app.services.chat_v2_context import ContextDraft, model_context
 from app.services.chat_v2_context_store import ContextStoreV2
 from app.services.chat_v2_monthly_budget import monthly_budget_reply
-from app.services.chat_v2_quick_summary import quick_summary
+from app.services.chat_v2_quick_summary import QuickSummary, quick_summary
+from app.services.chat_v2_suggestions import CATEGORIES, DETAILS
 from app.services.chat_v2_tools import ChatToolsV2
 
 logger = logging.getLogger(__name__)
@@ -129,6 +132,7 @@ class LoopOutcomeV2:
     suggestion_id: UUID | None = None
     follow_ups: tuple[str, ...] = ()
     budget_preview: AnswerPreviewV2 | None = None
+    query_shapes: tuple[tuple[str, QueryShapeV2], ...] = ()
 
 
 def fingerprint(name, args):
@@ -148,12 +152,12 @@ class ChatLoopV2:
         self.settings = store.settings
         self.tools = ChatToolsV2(store.ledger, store.settings, today=store.today)
 
-    async def run(self, conversation_id, body: SendMessageV2):
+    async def run(self, conversation_id, body: SendMessageV2, progress=None):
         body = SendMessageV2.model_validate(body.model_dump())
         try:
             deadline = asyncio.get_running_loop().time() + self.settings.chat_timeout_seconds
             async with asyncio.timeout_at(deadline):
-                outcome = await self._run(conversation_id, body)
+                outcome = await self._run(conversation_id, body, progress)
                 return replace(
                     outcome,
                     deadline=deadline,
@@ -171,7 +175,7 @@ class ChatLoopV2:
             raise ServiceError(409, "对话已在其他请求更新，请重新读取后继续")
         return state
 
-    async def _run(self, conversation_id, body):
+    async def _run(self, conversation_id, body, progress):
         settings = self.settings
         state = await self.store.load(conversation_id)
         plan = (
@@ -184,7 +188,9 @@ class ChatLoopV2:
                 self.store.ledger, state.book_id, body.text, today=self.store.today, turn_id=body.id
             )
             if budget is not None:
-                draft = ContextDraft(conversation_id, state.version, state.context, ())
+                draft = ContextDraft(
+                    conversation_id, state.version, state.context, (), include_future_entries=True
+                )
                 return LoopOutcomeV2(
                     draft, "monthly_budget", budget.answer, (), (), 0, 0, budget_preview=budget
                 )
@@ -194,6 +200,18 @@ class ChatLoopV2:
                 draft = ContextDraft(conversation_id, state.version, state.context, (), trial.state)
                 return LoopOutcomeV2(draft, "budget_trial", trial.text, (), (), 0, 0)
         requests, calls, output_chars = 0, 0, 0
+        previous_query = state.context.query
+        if previous_query is None:
+            # 兼容升级前已保存的前三笔卡片。
+            recent = next((turn for turn in reversed(state.recent_turns) if turn.cards), None)
+            if (
+                recent
+                and recent.cards[0].title == "金额最高的三笔支出"
+                and recent.cards[0].filters == state.context.filters
+            ):
+                previous_query = QueryShapeV2(
+                    mode="search", sort="amount_desc", limit=3, top_expenses=True
+                )
         quick = (
             None
             if body.suggestion_id
@@ -202,13 +220,23 @@ class ChatLoopV2:
                 state.context,
                 today=self.store.today,
                 max_days=settings.chat_v2_max_range_days,
+                previous_query=previous_query,
             )
         )
+        if plan and body.text in {DETAILS, CATEGORIES}:
+            shape = (
+                QueryShapeV2(mode="search")
+                if body.text == DETAILS
+                else QueryShapeV2(mode="summary", group_by="category")
+            )
+            quick = QuickSummary(plan.patch, shape)
         scope = None if quick else await self.store.model_scope(conversation_id, question=body.text)
         if quick:
             plan = ContextPlanV2(patch=quick.patch)
         planned_by_model = plan is None
         if planned_by_model:
+            if progress:
+                await progress("正在理解查询条件…")
             requests = 1
             plan = await self.model.plan(
                 PLAN_PROMPT,
@@ -298,7 +326,9 @@ class ChatLoopV2:
                     "today": self.store.today.isoformat(),
                     "timezone": "Asia/Shanghai",
                     "history": history,
-                    "currentContext": draft.context.model_dump(mode="json", by_alias=True),
+                    "currentContext": draft.context.model_dump(
+                        mode="json", by_alias=True, exclude={"query"}
+                    ),
                     "notices": list(draft.notices),
                     "question": body.text,
                     "scope": scope,
@@ -307,7 +337,7 @@ class ChatLoopV2:
                     else None,
                 },
             )
-        results, seen = [], set()
+        results, query_shapes, seen = [], [], set()
 
         async def finish(action, text, missing=(), *, follow_ups=()):
             await self._current(conversation_id, state.version)
@@ -327,6 +357,7 @@ class ChatLoopV2:
                 calls,
                 reference,
                 follow_ups=tuple(follow_ups),
+                query_shapes=tuple(query_shapes),
             )
 
         async def stop(detail, *, status=502):
@@ -336,11 +367,15 @@ class ChatLoopV2:
                 "partial", "本轮分析未全部完成；仅保留已验证的查询结果。", (detail,)
             )
 
+        stage = None
         while requests < settings.chat_v2_max_model_requests:
             await self._current(conversation_id, state.version)
             if quick_decision:
                 decision = quick_decision
             else:
+                if progress and stage != "reasoning" and results:
+                    await progress("正在核对并整理结果…")
+                    stage = "reasoning"
                 requests += 1
                 try:
                     decision = await session.decide(
@@ -373,15 +408,18 @@ class ChatLoopV2:
             seen.add(key)
             await self._current(conversation_id, state.version)
             calls += 1
+            if progress and stage != "query":
+                await progress("正在查询账单…")
+                stage = "query"
             started = time.monotonic()
-            if quick and (quick.explain or quick.rank):
+            if quick and (quick.shape.comparison_examples or quick.shape.top_expenses):
                 result = await self.tools.execute(
                     f"q{calls}",
                     state.book_id,
                     name,
                     arguments,
-                    comparison_examples=quick.explain,
-                    top_expenses=quick.rank,
+                    comparison_examples=quick.shape.comparison_examples,
+                    top_expenses=quick.shape.top_expenses,
                 )
             else:
                 result = await self.tools.execute(f"q{calls}", state.book_id, name, arguments)
@@ -414,6 +452,22 @@ class ChatLoopV2:
                 return await stop("查询结果过多，请缩小日期范围或减少分组", status=422)
             output_chars += size
             results.append(result)
+            tool_args = decision.call.arguments
+            if quick:
+                query_shape = quick.shape
+            elif isinstance(tool_args, SearchArgs):
+                query_shape = QueryShapeV2(
+                    mode="search", sort=tool_args.sort, limit=tool_args.limit
+                )
+            elif name in {"summarize_entries", "compare_periods"}:
+                query_shape = QueryShapeV2(
+                    mode="compare" if name == "compare_periods" else "summary",
+                    group_by=arguments.get("groupBy"),
+                )
+            else:
+                query_shape = None
+            if query_shape is not None:
+                query_shapes.append((result.call_id, query_shape))
             if quick_decision:
                 return await finish("answer", "")
             session.submit(result)

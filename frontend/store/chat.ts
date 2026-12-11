@@ -4,7 +4,7 @@ import { useLedgerStore } from '@/store/ledger'
 import { newId } from '@/common/utils/id'
 import { ApiError } from '@/common/api/request'
 import { ChatStreamInterrupted } from '@/common/api/chat-stream'
-import { parseCapabilitiesV2, parseConversationV2, parseSummaryV2 } from '@/common/api/chat-v2-codec'
+import { parseCapabilitiesV2, parseConversationV2, parseEntryPageV2, parseSummaryV2 } from '@/common/api/chat-v2-codec'
 import type { ChatContext, ChatTurn, Conversation, ConversationSummary } from '@/common/types/chat'
 import type { AnswerPreviewV2, ChatContextV2, ChatTurnV2, ConversationSummaryV2, ConversationV2, SuggestionV2 } from '@/common/types/chat-v2'
 
@@ -56,6 +56,11 @@ export const useChatStore = defineStore('chat', () => {
     generation++; cancelStream?.(); cancelStream = undefined
     loading.value = false; sending.value = false; progress.value = ''
     if (pending.value) error.value = '回答尚未确认保存，可重新读取或重试原消息'
+  }
+  function stop(): void {
+    if (!sending.value || !pending.value) return
+    suspend()
+    error.value = '已停止接收回答，可重新读取保存结果或重试原问题'
   }
   function current(version: number): boolean {
     return version === generation && ownerId.value === ledger.accountId && bookId.value === ledger.activeBookId
@@ -208,6 +213,21 @@ export const useChatStore = defineStore('chat', () => {
     } catch (cause) { if (current(version)) report(cause) }
     finally { if (current(version)) loading.value = false }
   }
+  async function loadEntryPage(turnId: string, cardId: string, cursor?: string) {
+    const id = conversationId.value
+    const version = generation
+    const turn = turns.value.find(item => item.id === turnId)
+    if (!id || !turn || !isV2Turn(turn) || !turn.cards.some(card => card.id === cardId && card.entrySearch)) return
+    const relativePath = `/v2/conversations/${id}/turns/${turnId}/cards/${encodeURIComponent(cardId)}/entries`
+    try {
+      const raw = await ledger.chatRequest<unknown>(relativePath, {
+        method: 'POST', data: cursor ? { cursor } : {},
+      })
+      if (current(version) && conversationId.value === id) return parseEntryPageV2(raw)
+    } catch (cause) {
+      if (current(version) && conversationId.value === id) throw cause
+    }
+  }
   async function send(text: string, suggestionId?: string): Promise<boolean> {
     const question = text.trim()
     if (!question || question.length > 200 || busy.value) return false
@@ -299,5 +319,5 @@ export const useChatStore = defineStore('chat', () => {
     if (!stored) { error.value = '建议尚未保存或不属于当前对话，请重新读取'; return Promise.resolve(false) }
     return send(stored.text, stored.id)
   }
-  return { turns, history, legacyHistory, legacyReadonly, conversationId, initialMonth, bookId, ownerId, protocol, ready, context, contextV2, suggestions, loading, sending, busy, error, pending, preview, progress, hasMore, clear, suspend, load, read, readLegacy, refreshHistory, refreshLegacyHistory, startFromLegacy, loadEarlier, send, retry, sendSuggestion, startNew }
+  return { turns, history, legacyHistory, legacyReadonly, conversationId, initialMonth, bookId, ownerId, protocol, ready, context, contextV2, suggestions, loading, sending, busy, error, pending, preview, progress, hasMore, clear, suspend, stop, load, read, readLegacy, refreshHistory, refreshLegacyHistory, startFromLegacy, loadEarlier, loadEntryPage, send, retry, sendSuggestion, startNew }
 })

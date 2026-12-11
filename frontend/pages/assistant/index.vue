@@ -7,7 +7,6 @@ import QuickRecord from '@/components/assistant/QuickRecord.vue'
 import ExpenseChat from '@/components/assistant/ExpenseChat.vue'
 import { useLedgerStore } from '@/store/ledger'
 import { useChatStore } from '@/store/chat'
-import { localDate } from '@/common/utils/format'
 import { appShare } from '@/common/services/share'
 
 onShareAppMessage(appShare)
@@ -16,14 +15,20 @@ const store = useLedgerStore()
 store.hydrate()
 const mode = ref('record')
 const pageActive = ref(true)
-const month = ref(localDate().slice(0, 7))
+const shanghaiMonth = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 7)
+const month = ref(shanghaiMonth)
 const chat = useChatStore()
 onHide(() => { pageActive.value = false; chat.suspend() })
 onUnload(() => chat.suspend())
 onShow(() => { pageActive.value = true })
 onLoad(options => {
   mode.value = options?.mode === 'chat' ? 'chat' : 'record'
-  if (options?.month && /^\d{4}-(0[1-9]|1[0-2])$/.test(options.month)) month.value = options.month
+  if (!options?.month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(options.month)) return
+  if (mode.value === 'chat' && options.month > shanghaiMonth) {
+    uni.showToast({ title: '该月份还未开始，已打开本月分析', icon: 'none' })
+    return
+  }
+  month.value = options.month
 })
 </script>
 

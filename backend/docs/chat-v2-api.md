@@ -28,11 +28,16 @@
 | `POST /conversations` | `{id,bookId,initialMonth}` 创建 V2 会话；相同 ID、账本、入口月份可重试 |
 | `GET /conversations?bookId=<UUID>` | 当前账号、当前可访问账本最近二十个有已保存回答的 V2 会话，不按入口月份过滤 |
 | `GET /conversations/{id}?before=<sequence>` | 默认最近二十轮；`before` 为严格小于的序号，最小为 1；结果按序号升序 |
+| `POST /conversations/{id}/turns/{turnId}/cards/{cardId}/entries` | 只读地继续查询已保存账单卡的下一页，请求为 `{cursor?}` |
 | `POST /conversations/{id}/messages/stream` | `{id,text,suggestionId?}`，只提供 SSE 消息入口，消息文本最多二百字符 |
 | `GET /legacy/conversations/{id}?before=<sequence>` | 同一账号及可访问账本的旧会话只读适配，不改写原记录 |
 | `POST /legacy/conversations/{id}/fork` | 新建同账本 V2 会话，只继承旧筛选；请求为新的 `{id,bookId,initialMonth}` |
 
 会话摘要包含 `schemaVersion/id/bookId/initialMonth/title/updatedAt`。历史响应另含 `context/turns/hasMore`：顶层 `context` 始终是当前权威成功上下文，即使请求的是较早一页，也不能用旧页最后一轮覆盖当前范围。消息仍为 `TurnResponseV2`，卡片、建议、事实、完整性及生成时间一并恢复。
+
+新生成且有后续明细的账单卡包含 `entrySearch`。后端按已保存轮次与卡片确定过滤条件、顺序和起点，每次翻页校验会话归属与当前账本权限，返回 `{card,factRefs,nextCursor}`。首次翻页发送空对象，后续在请求体传入上一页返回的签名游标。页面按当前有效账单读取后续结果，原回答仍保存查询时的统计。
+
+查询回答可包含 `appliedFilters`，供客户端在正文前展示实际范围。清除筛选会按原统计方式重新查询，清除比较区间时返回本期汇总。月预算金额与相关账单统一按整月已记账单统计。
 
 旧会话适配响应格式为 V2，额外明确 `sourceSchemaVersion=1/readonly=true`；正文按原始快照显示，不伪造新卡片。通过普通 V2 历史或发送接口不能继续写入旧会话，须先 fork。V1 列表及读取排除 V2 会话，新协议不会写到旧结构上。
 

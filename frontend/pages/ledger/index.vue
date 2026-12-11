@@ -44,7 +44,10 @@ function selectCategory(id: string) { categoryFilter.value = id; categoryOpen.va
 function setFilter(value: 'all' | EntryType) { filter.value = value; categoryFilter.value = '' }
 
 function viewStats() { uni.redirectTo({ url: '/pages/statistics/index' }) }
-function openAssistant(mode: string) { uni.navigateTo({ url: `/pages/assistant/index?mode=${mode}` }) }
+function openAssistant(mode: string) {
+  const month = mode === 'chat' ? `&month=${store.selectedMonth}` : ''
+  uni.navigateTo({ url: `/pages/assistant/index?mode=${mode}${month}` })
+}
 function openCalendar() { uni.navigateTo({ url: '/pages/calendar/index' }) }
 function openSharedBook() { uni.navigateTo({ url: `/pages/shared-book/index?id=${encodeURIComponent(store.activeBookId)}` }) }
 </script>

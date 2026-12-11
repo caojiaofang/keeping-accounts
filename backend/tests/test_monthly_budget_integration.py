@@ -346,8 +346,16 @@ def test_chat_reads_saved_month_budget_after_a_linked_bill(monkeypatch):
             unlinked = await ledger(
                 api, "POST", "/entries", bill_body(api, None, amount=200), who=1
             )
+            # 未来日期的账单可保存，关联预算项目需等到账单日。
+            future = await ledger(
+                api,
+                "POST",
+                "/entries",
+                bill_body(api, None, amount=300, date="2026-11-26"),
+                who=1,
+            )
             month = await api.request("GET", 1, "/monthly/2026-11/execution", who=1)
-            assert month["linkedExpenseTotal"] == 3800 and month["unlinkedExpenseTotal"] == 200
+            assert month["linkedExpenseTotal"] == 3800 and month["unlinkedExpenseTotal"] == 500
 
             body = {"id": str(uuid4()), "bookId": str(api.books[1]), "initialMonth": "2026-10"}
             conversation = await ledger(
@@ -367,24 +375,30 @@ def test_chat_reads_saved_month_budget_after_a_linked_bill(monkeypatch):
 
             actual = await ask("我这个月还剩多少预算？")
             assert "2026年11月" in actual["answer"]
-            assert "预算 ¥100.00，已用 ¥40.00，剩余 ¥60.00" in actual["answer"]
-            assert "未关联预算项目的支出 ¥2.00" in actual["answer"]
+            assert "预算 ¥100.00，已用 ¥43.00，剩余 ¥57.00" in actual["answer"]
+            assert "未关联预算项目的支出 ¥5.00" in actual["answer"]
             suggestions = {item["text"]: item["id"] for item in actual["suggestions"]}
             list_question = "2026年11月有哪些预算项目？"
             assert "房贷" in (await ask(list_question, suggestions[list_question]))["answer"]
             project_question = "2026年11月固定缴费 / 房贷预算还剩多少？"
             budget_item = await ask(project_question, suggestions[project_question])
             assert "已用 ¥38.00，剩余 ¥62.00" in budget_item["answer"]
+            assert "按整月已记账单统计" in budget_item["answer"]
+            assert budget_item["cards"][0]["filters"]["dateRange"]["end"] == "2026-11-30"
             assert [row["entryId"] for row in budget_item["cards"][0]["rows"]] == [linked["id"]]
             unlinked_question = "2026年11月哪些支出没关联预算？"
             unlinked_turn = await ask(unlinked_question, suggestions[unlinked_question])
-            assert [row["entryId"] for row in unlinked_turn["cards"][0]["rows"]] == [unlinked["id"]]
+            assert "共 ¥5.00" in unlinked_turn["answer"]
+            assert [row["entryId"] for row in unlinked_turn["cards"][0]["rows"]] == [
+                future["id"],
+                unlinked["id"],
+            ]
             assert "尚未设置月预算" in (await ask("上个月预算用了多少？"))["answer"]
 
             plan["items"][0]["monthlyAmount"] = 0
             await api.request("PUT", 1, "/monthly/2026-11", monthly_body(plan, version=1), who=1)
             assert (
-                "预算 ¥0.00，已用 ¥40.00，超支 ¥40.00"
+                "预算 ¥0.00，已用 ¥43.00，超支 ¥43.00"
                 in (await ask("本月预算还剩多少？"))["answer"]
             )
             assert "按你提供的金额" in (await ask("预算 600 元，已花 480 元，还剩多少？"))["answer"]

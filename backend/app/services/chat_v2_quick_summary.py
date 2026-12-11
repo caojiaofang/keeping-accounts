@@ -3,7 +3,6 @@
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Literal
 
 from app.category_catalog import CATEGORIES
 from app.schemas.chat_v2 import (
@@ -16,6 +15,7 @@ from app.schemas.chat_v2 import (
     DateRange,
     DateSelection,
     EntryFilter,
+    QueryShapeV2,
     SearchArgs,
     SearchCall,
     SummaryArgs,
@@ -31,19 +31,20 @@ PERIODS = {
     "这周": DateSelection(kind="this_week"),
     "本月": DateSelection(kind="this_month"),
     "这个月": DateSelection(kind="this_month"),
+    "这月": DateSelection(kind="this_month"),
     "上月": DateSelection(kind="last_month"),
     "上个月": DateSelection(kind="last_month"),
     "最近七天": DateSelection(kind="last_n_days", days=7),
     "最近7天": DateSelection(kind="last_n_days", days=7),
 }
 EXPENSE_NAMES = {CATEGORIES[key][0]: key for key in EXPENSE_CATEGORIES}
-PERIOD_PATTERN = "|".join(PERIODS)
+PERIOD_PATTERN = rf"(?:{'|'.join(PERIODS)}|(?:20\d{{2}}|2100)年(?:1[0-2]|0?[1-9])月)"
 CATEGORY_PATTERN = "|".join(re.escape(name) for name in sorted(EXPENSE_NAMES))
 TOTAL_QUESTION = re.compile(
     rf"(?P<period>{PERIOD_PATTERN})的?(?:(?P<category>{CATEGORY_PATTERN})(?:分类)?)?"
     r"(?:花了多少|(?:花费|支出)(?:合计|一共)?多少)"
 )
-GROUP_QUESTION = re.compile(rf"(?P<period>{PERIOD_PATTERN})的花费主要集中在哪")
+GROUP_QUESTION = re.compile(rf"(?P<period>{PERIOD_PATTERN})的花费主要集中在哪(?:里)?")
 RANK_QUESTION = re.compile(
     rf"(?P<period>{PERIOD_PATTERN})的?(?:金额最高的[三3]笔支出|前[三3]大支出|最贵的[三3]笔支出)"
 )
@@ -73,41 +74,59 @@ CLEAR_FILTERS = {
 @dataclass(frozen=True)
 class QuickSummary:
     patch: ContextPatch
-    group_by: Literal["category"] | None = None
-    rank: bool = False
-    compare: bool = False
-    explain: bool = False
+    shape: QueryShapeV2
 
     def call(self, context: ChatContextV2) -> SummaryCall | SearchCall | CompareCall:
         filters = context.filters
-        if self.compare:
+        if self.shape.mode == "compare" and context.previous_range:
             return CompareCall(
                 name="compare_periods",
-                arguments=CompareArgs(filters=filters, previous_range=context.previous_range),
+                arguments=CompareArgs(
+                    filters=filters,
+                    previous_range=context.previous_range,
+                    group_by=self.shape.group_by or "category",
+                ),
             )
-        if self.rank:
+        if self.shape.mode == "search":
             return SearchCall(
                 name="search_entries",
-                arguments=SearchArgs(filters=filters, sort="amount_desc", limit=3),
+                arguments=SearchArgs(filters=filters, sort=self.shape.sort, limit=self.shape.limit),
             )
         return SummaryCall(
-            name="summarize_entries", arguments=SummaryArgs(filters=filters, group_by=self.group_by)
+            name="summarize_entries",
+            arguments=SummaryArgs(
+                filters=filters,
+                group_by=self.shape.group_by if self.shape.mode == "summary" else None,
+            ),
         )
 
 
 def quick_summary(
-    question: str, context: ChatContextV2, *, today: date, max_days: int
+    question: str,
+    context: ChatContextV2,
+    *,
+    today: date,
+    max_days: int,
+    previous_query: QueryShapeV2 | None = None,
 ) -> QuickSummary | None:
     question = re.sub(r"\s+", "", question).rstrip("？?。")
-    if field := CLEAR_FILTERS.get(question):
-        return QuickSummary(
-            ContextPatch(edits=[ContextEdit(field=field, op="clear")]),
-            compare=context.previous_range is not None and field != "previousRange",
-        )
+    shape = previous_query or QueryShapeV2(mode="compare" if context.previous_range else "summary")
+    fields = (
+        list(CLEAR_FILTERS.values())
+        if question == "清空筛选"
+        else ([CLEAR_FILTERS[question]] if question in CLEAR_FILTERS else [])
+    )
+    if fields:
+        if "previousRange" in fields and shape.mode == "compare":
+            shape = QueryShapeV2(mode="summary")
+        edits = [ContextEdit(field=field, op="clear") for field in fields]
+        if question == "清空筛选":
+            edits.append(ContextEdit(field="keywords.mode", op="clear"))
+        return QuickSummary(ContextPatch(edits=edits), shape)
     if account := ACCOUNT_QUERY.fullmatch(question):
         return QuickSummary(
             ContextPatch(edits=[ContextEdit(field="accounts", op="replace", value=[account[1]])]),
-            compare=context.previous_range is not None,
+            shape,
         )
     if MONTH_EXPLANATION.fullmatch(question):
         current = resolve_date_range(PERIODS["本月"], today=today, max_days=max_days).date_range
@@ -119,15 +138,18 @@ def quick_summary(
         ).date_range
         return QuickSummary(
             ContextPatch(
+                reset=True,
                 edits=[
                     ContextEdit(field="dateRange", op="replace", value=current),
                     ContextEdit(field="previousRange", op="replace", value=previous),
                     ContextEdit(field="entryType", op="replace", value="expense"),
-                ]
+                ],
             ),
-            compare=True,
-            explain=True,
+            QueryShapeV2(mode="compare", comparison_examples=True),
         )
+    followup = question.startswith("那") or question.endswith("呢")
+    if followup:
+        question = question.removeprefix("那").removesuffix("呢")
     weekly = WEEK_COMPARE.fullmatch(question)
     ranked = RANK_QUESTION.fullmatch(question)
     grouped = GROUP_QUESTION.fullmatch(question)
@@ -136,13 +158,21 @@ def quick_summary(
         return None
 
     period = "本周" if weekly else match["period"]
-    # 新增的明确查账问法沿用当前账户等筛选；旧问法继续由规划器解释复杂上下文。
-    if not (weekly or ranked or period in {"今天", "昨天"}) and (
-        context.previous_range
-        or context.filters != EntryFilter(date_range=context.filters.date_range)
+    relative = period in {"最近七天", "最近7天"}
+    if (
+        relative
+        and not (followup or ranked)
+        and (
+            context.previous_range
+            or context.filters != EntryFilter(date_range=context.filters.date_range)
+        )
     ):
         return None
-    dates = resolve_date_range(PERIODS[period], today=today, max_days=max_days)
+    selection = PERIODS.get(period)
+    if selection is None:
+        year, month = period[:-1].split("年")
+        selection = DateSelection(kind="month", month=f"{year}-{int(month):02d}")
+    dates = resolve_date_range(selection, today=today, max_days=max_days)
     edits = [
         ContextEdit(field="dateRange", op="replace", value=dates.date_range),
         ContextEdit(field="entryType", op="replace", value="expense"),
@@ -158,8 +188,12 @@ def quick_summary(
             start=dates.date_range.start - timedelta(days=7), end=today - timedelta(days=7)
         )
         edits.append(ContextEdit(field="previousRange", op="replace", value=previous))
-    elif context.previous_range:
+    elif followup and context.previous_range:
         edits.append(ContextEdit(field="previousRange", op="clear"))
-    return QuickSummary(
-        ContextPatch(edits=edits), "category" if grouped else None, bool(ranked), bool(weekly)
-    )
+    if ranked:
+        shape = QueryShapeV2(mode="search", sort="amount_desc", limit=3, top_expenses=True)
+    elif weekly:
+        shape = QueryShapeV2(mode="compare")
+    else:
+        shape = QueryShapeV2(mode="summary", group_by="category" if grouped else None)
+    return QuickSummary(ContextPatch(reset=not followup, edits=edits), shape)

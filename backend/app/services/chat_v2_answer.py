@@ -209,8 +209,8 @@ class AnswerServiceV2:
     def __init__(self, loop: ChatLoopV2):
         self.loop, self.store = loop, loop.store
 
-    async def run(self, conversation_id, body):
-        return await self.prepare(await self.loop.run(conversation_id, body), body)
+    async def run(self, conversation_id, body, progress=None):
+        return await self.prepare(await self.loop.run(conversation_id, body, progress), body)
 
     async def prepare(self, outcome: LoopOutcomeV2, body):
         body = SendMessageV2.model_validate(body.model_dump())
@@ -279,6 +279,9 @@ class AnswerServiceV2:
         if outcome.action == "answer" and not selected:
             raise ServiceError(502, "没有可验证的账单事实，请重新查询")
         draft = outcome.draft
+        query = dict(outcome.query_shapes).get(primary_call)
+        if query and outcome.action in {"answer", "advice"}:
+            draft = replace(draft, context=draft.context.model_copy(update={"query": query}))
         if (
             selected
             and selected[0].type == "comparison"
@@ -366,6 +369,9 @@ class AnswerServiceV2:
             cards=shown,
             fact_refs=[fact for fact in facts.values() if fact.source_call_id in used_calls],
             suggestions=(advice_suggestions + bill_suggestions)[:3],
+            applied_filters=(
+                selected[0].filters if selected and outcome.action != "clarify" else None
+            ),
         )
         await self.store.validate_preview(draft, body, preview)
         await self.loop._current(state.conversation_id, state.version)

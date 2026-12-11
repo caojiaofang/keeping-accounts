@@ -4,7 +4,7 @@ import json
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from redis.asyncio import Redis
 
@@ -17,6 +17,8 @@ from app.schemas.chat_v2 import (
     ConversationResponseV2,
     ConversationSummaryV2,
     CreateConversationV2,
+    EntryPageRequestV2,
+    EntryPageV2,
     LegacyConversationResponseV2,
     SendMessageV2,
 )
@@ -88,6 +90,21 @@ async def read_legacy(
     conversation_id: UUID, service: ChatV2, before: Annotated[int | None, Query(ge=1)] = None
 ):
     return await service.store.read(conversation_id, before, legacy=True)
+
+
+@router.post(
+    "/conversations/{conversation_id}/turns/{turn_id}/cards/{card_id}/entries",
+    response_model=EntryPageV2,
+    summary="继续读取已保存的账单明细",
+)
+async def entry_page(
+    conversation_id: UUID,
+    turn_id: UUID,
+    card_id: Annotated[str, Path(min_length=1, max_length=96)],
+    body: EntryPageRequestV2,
+    service: ChatV2,
+):
+    return await service.entry_page(conversation_id, turn_id, card_id, body.cursor)
 
 
 @router.post(

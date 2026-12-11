@@ -1,4 +1,4 @@
-import type { AnswerPreviewV2, ChatContextV2, ChatStreamEventV2, ChatTurnV2, ConversationSummaryV2, ConversationV2, FactRefV2 } from '@/common/types/chat-v2'
+import type { AnswerPreviewV2, ChatContextV2, ChatStreamEventV2, ChatTurnV2, ConversationSummaryV2, ConversationV2, EntryPageV2, FactRefV2 } from '@/common/types/chat-v2'
 
 type Obj = Record<string, unknown>
 const error = () => new Error('分析服务返回的数据不完整，请重新读取或重试')
@@ -47,6 +47,7 @@ function fact(value: unknown): void {
 export function parsePreviewV2(value: unknown, turnId?: string): AnswerPreviewV2 {
   record(value); values(value.schemaVersion, [2]); text(value.answer); values(value.completeness, ['complete', 'partial'])
   strings(value.missing); if ((value.completeness === 'partial') !== !!value.missing.length) throw error()
+  optional(value.appliedFilters, filters)
   list(value.factRefs, fact, 10000); unique(value.factRefs, item => (item as Obj).id)
   const facts = new Set(value.factRefs.map(item => (item as Obj).id))
   const refs = (ids: unknown) => { strings(ids); if (ids.some(id => !facts.has(id))) throw error() }
@@ -63,6 +64,10 @@ export function parsePreviewV2(value: unknown, turnId?: string): AnswerPreviewV2
       if (card.type === 'entries' && ['entryId', 'date', 'entryType', 'categoryId', 'account', 'creatorId'].some(key => row[key] === null || row[key] === undefined)) throw error()
       if (card.type === 'trend' && !row.date) throw error()
     }, 1000)
+    optional(card.entrySearch, page => {
+      record(page); values(page.sort, ['date_desc', 'amount_desc']); integer(page.limit, 1)
+      if (card.type !== 'entries' || page.limit > 20 || (card.rows as unknown[]).length !== page.limit) throw error()
+    })
   }, 30)
   unique(value.cards, item => (item as Obj).id)
   list(value.suggestions, suggestion => {
@@ -77,6 +82,19 @@ export function parsePreviewV2(value: unknown, turnId?: string): AnswerPreviewV2
   }, 3)
   unique(value.suggestions, item => (item as Obj).id)
   return value as unknown as AnswerPreviewV2
+}
+export function parseEntryPageV2(value: unknown): EntryPageV2 {
+  record(value)
+  const { cards: [card] } = parsePreviewV2({
+    schemaVersion: 2, answer: '', completeness: 'complete', missing: [],
+    cards: [value.card], factRefs: value.factRefs, suggestions: [],
+  })
+  if (card.type !== 'entries' || card.rows.length > 20 || !!card.entrySearch !== !!value.nextCursor) throw error()
+  unique(card.rows, row => (row as Obj).entryId)
+  if (value.nextCursor !== null && (
+    typeof value.nextCursor !== 'string' || !/^[A-Za-z0-9_-]{1,2048}$/.test(value.nextCursor)
+  )) throw error()
+  return value as unknown as EntryPageV2
 }
 export function parseTurnV2(value: unknown): ChatTurnV2 {
   record(value); uuid(value.id); integer(value.sequence, 1); text(value.text, 200); integer(value.createdAt); context(value.context)

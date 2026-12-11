@@ -59,6 +59,10 @@ await check('二十笔长备注明细保留全部匹配总数，不对当前列�
   const preview = await render(card, facts, { interactive: false, partial: true })
   assert.ok(preview.includes('disabled') && preview.includes('回答保存后可查看账单') && preview.includes('部分结果'))
   assert.ok(!(await render({ ...card, rows: [] }, facts)).includes('查看当前账单'))
+  const pageable = { ...card, entrySearch: { sort: 'date_desc', limit: 20 } }
+  const loadPage = async () => undefined
+  assert.ok((await render(pageable, facts, { loadPage })).includes('加载更多账单'))
+  assert.ok(!(await render(pageable, facts, { loadPage, interactive: false })).includes('加载更多账单'))
 })
 
 await check('趋势按真实日期展示，不填零；差额保留负贡献及超过百分百的值', async () => {

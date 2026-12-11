@@ -312,6 +312,17 @@ class ContextStoreV2:
             await self.ledger.require_book(conversation.book_id)
             return self._turn(row, conversation.month)
 
+    async def entry_search_card(self, conversation_id, turn_id, card_id):
+        async with self._access(conversation_id) as conversation:
+            row = await self.ledger.session.get(ChatTurn, turn_id)
+            if row is None or row.conversation_id != conversation_id:
+                raise ServiceError(404, "账单卡片不存在或无权访问")
+            turn = self._turn(row, conversation.month)
+            card = next((item for item in turn.cards if item.id == card_id), None)
+            if card is None or card.entry_search is None:
+                raise ServiceError(404, "此账单卡片没有更多明细")
+            return conversation.book_id, card, turn.fact_refs
+
     async def fork_legacy(self, source_id, body: CreateConversationV2):
         source = await self.load(source_id, allow_legacy=True)
         if source.protocol != 1 or body.book_id != source.book_id:
@@ -352,32 +363,28 @@ class ContextStoreV2:
             await self.filters.prepare(state.book_id, context.filters)
             return ContextDraft(conversation_id, state.version, context, notices)
 
-    async def _live_entries(self, book_id, ids):
+    async def _live_entries(self, book_id, ids, *, include_future=False):
         if not ids:
             return {}
-        rows = (
-            (
-                await self.ledger.session.execute(
-                    select(
-                        LedgerEntry.id,
-                        LedgerEntry.note,
-                        LedgerEntry.date,
-                        LedgerEntry.type,
-                        LedgerEntry.category_id,
-                    )
-                    .join(Book, Book.id == LedgerEntry.book_id)
-                    .where(
-                        Book.id == book_id,
-                        self.ledger.access_condition(),
-                        LedgerEntry.id.in_(ids),
-                        LedgerEntry.is_deleted.is_(False),
-                        LedgerEntry.date <= self.today,
-                    )
-                )
+        statement = (
+            select(
+                LedgerEntry.id,
+                LedgerEntry.note,
+                LedgerEntry.date,
+                LedgerEntry.type,
+                LedgerEntry.category_id,
             )
-            .mappings()
-            .all()
+            .join(Book, Book.id == LedgerEntry.book_id)
+            .where(
+                Book.id == book_id,
+                self.ledger.access_condition(),
+                LedgerEntry.id.in_(ids),
+                LedgerEntry.is_deleted.is_(False),
+            )
         )
+        if not include_future:
+            statement = statement.where(LedgerEntry.date <= self.today)
+        rows = (await self.ledger.session.execute(statement)).mappings().all()
         return {row["id"]: row for row in rows}
 
     async def save_success(
@@ -435,7 +442,13 @@ class ContextStoreV2:
                     candidate = candidate.model_copy(
                         update={"filters": prepared.filters, "previous_range": previous_range}
                     )
-                await self._validate_preview(conversation, body.id, preview, candidate)
+                await self._validate_preview(
+                    conversation,
+                    body.id,
+                    preview,
+                    candidate,
+                    include_future=draft.include_future_entries,
+                )
                 sequence = conversation.version + 1
                 context = (
                     previous
@@ -556,7 +569,14 @@ class ContextStoreV2:
         return card, {fact.id: fact for fact in source.fact_refs}
 
     async def _validate_preview(
-        self, conversation, turn_id, preview, context, *, check_card_entries=True
+        self,
+        conversation,
+        turn_id,
+        preview,
+        context,
+        *,
+        check_card_entries=True,
+        include_future=False,
     ):
         ids = (
             {row.entry_id for card in preview.cards for row in card.rows if row.entry_id}
@@ -594,14 +614,21 @@ class ContextStoreV2:
                 )
             if suggestion.reference:
                 ids.update(suggestion.reference.entry_ids)
-        if set(await self._live_entries(conversation.book_id, ids)) != ids:
+        live = await self._live_entries(conversation.book_id, ids, include_future=include_future)
+        if set(live) != ids:
             raise ServiceError(404, "回答或建议中的账单已失效或无权访问，请重新查询")
 
     async def validate_preview(self, draft, body, preview):
         async with self._access(draft.conversation_id) as conversation:
             if conversation.version != draft.expected_version:
                 raise ServiceError(409, "对话已在其他请求更新，请重新读取后继续")
-            await self._validate_preview(conversation, body.id, preview, draft.context)
+            await self._validate_preview(
+                conversation,
+                body.id,
+                preview,
+                draft.context,
+                include_future=draft.include_future_entries,
+            )
             await self.ledger.require_book(conversation.book_id)
 
     async def resolve_suggestion(self, conversation_id, body: SendMessageV2):

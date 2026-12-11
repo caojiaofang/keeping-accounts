@@ -21,6 +21,7 @@ from app.schemas.ledger import MAX_CENTS, LedgerSchema
 
 ToolName = Literal["summarize_entries", "search_entries", "compare_periods", "get_entry"]
 GroupBy = Literal["category", "date", "account", "creator"]
+SearchSort = Literal["date_desc", "amount_desc"]
 FactId = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_.-]{0,95}$")]
 FollowUpDrafts = Annotated[list[str], Field(max_length=2)]
 
@@ -131,7 +132,7 @@ class SummaryArgs(LedgerSchema):
 
 class SearchArgs(LedgerSchema):
     filters: EntryFilter
-    sort: Literal["date_desc", "amount_desc"] = "date_desc"
+    sort: SearchSort = "date_desc"
     cursor: Annotated[str, Field(min_length=1, max_length=2048)] | None = None
     limit: int = Field(default=20, strict=True, ge=1, le=20)
 
@@ -240,6 +241,11 @@ class ResultRow(LedgerSchema):
     is_other: bool = False
 
 
+class EntrySearchPage(LedgerSchema):
+    sort: SearchSort
+    limit: int = Field(strict=True, ge=1, le=20)
+
+
 class ResultCard(LedgerSchema):
     id: str = Field(min_length=1, max_length=96)
     type: Literal["summary", "entries", "trend", "comparison"]
@@ -250,9 +256,14 @@ class ResultCard(LedgerSchema):
     fact_ids: list[FactId] = Field(default_factory=list)
     rows: list[ResultRow] = Field(default_factory=list)
     footnote: str = Field(default="", max_length=500)
+    entry_search: EntrySearchPage | None = None
 
     @model_validator(mode="after")
     def complete_rows(self):
+        if self.entry_search and (
+            self.type != "entries" or len(self.rows) != self.entry_search.limit
+        ):
+            raise ValueError("可翻页明细必须包含完整的一页账单")
         if self.type == "comparison" and self.previous_range is None:
             raise ValueError("比较卡必须明确上期日期")
         if self.type == "trend" and any(row.date is None for row in self.rows):
@@ -314,6 +325,23 @@ def validate_fact_references(cards: list[ResultCard], facts: list[FactRef]):
             raise ValueError("结果卡引用了不存在的事实")
 
 
+class EntryPageRequestV2(LedgerSchema):
+    cursor: str | None = Field(default=None, min_length=1, max_length=2048)
+
+
+class EntryPageV2(LedgerSchema):
+    card: ResultCard
+    fact_refs: list[FactRef]
+    next_cursor: str | None = Field(default=None, max_length=2048)
+
+    @model_validator(mode="after")
+    def validate_page(self):
+        if self.card.type != "entries":
+            raise ValueError("明细分页只包含账单")
+        validate_fact_references([self.card], self.fact_refs)
+        return self
+
+
 class FieldSource(LedgerSchema):
     field: str = Field(min_length=1, max_length=96)
     source: Literal["explicit", "inherited", "default"]
@@ -326,6 +354,15 @@ class ResultReference(LedgerSchema):
     entry_ids: list[UUID] = Field(default_factory=list, max_length=100)
 
 
+class QueryShapeV2(LedgerSchema):
+    mode: Literal["summary", "search", "compare"]
+    group_by: GroupBy | None = None
+    sort: SearchSort = "date_desc"
+    limit: int = Field(default=20, strict=True, ge=1, le=20)
+    top_expenses: bool = False
+    comparison_examples: bool = False
+
+
 class ChatContextV2(LedgerSchema):
     schema_version: Literal[2] = 2
     filters: EntryFilter
@@ -334,6 +371,7 @@ class ChatContextV2(LedgerSchema):
     result_refs: list[ResultReference] = Field(default_factory=list, max_length=20)
     summary: str = Field(default="", max_length=2000)
     summary_through_sequence: int = Field(default=0, strict=True, ge=0)
+    query: QueryShapeV2 | None = None
 
 
 class BudgetTrialV2(LedgerSchema):
@@ -484,6 +522,7 @@ class AnswerPreviewV2(LedgerSchema):
     cards: list[ResultCard] = Field(default_factory=list)
     fact_refs: list[FactRef] = Field(default_factory=list)
     suggestions: list[Suggestion] = Field(default_factory=list, max_length=3)
+    applied_filters: EntryFilter | None = None
 
     @model_validator(mode="after")
     def valid_completeness(self):

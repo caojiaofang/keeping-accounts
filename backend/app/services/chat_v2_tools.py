@@ -19,6 +19,8 @@ from app.schemas.chat_v2 import (
     DateRange,
     EntryArgs,
     EntryFilter,
+    EntryPageV2,
+    EntrySearchPage,
     FactRef,
     ResultCard,
     ResultRow,
@@ -380,6 +382,8 @@ class ChatToolsV2:
                 else "总额与笔数包含全部匹配记录，每页最多二十笔；翻页按当前账单重新读取。"
             ),
         )
+        if next_cursor:
+            card.entry_search = EntrySearchPage(sort=args.sort, limit=args.limit)
         return ToolResult(
             call_id=call_id,
             name="search_entries",
@@ -388,6 +392,45 @@ class ChatToolsV2:
             fact_refs=bundle.facts,
             next_cursor=next_cursor,
             notices=list(prepared.notices),
+        )
+
+    async def next_entry_page(self, book_id, card, facts, cursor):
+        page = card.entry_search
+        if page is None:
+            raise ServiceError(404, "此账单卡片没有更多明细")
+        if cursor is None:
+            # 用已存首屏的最后一笔签发新游标，历史会话也可继续翻页。
+            last = card.rows[-1]
+            amount = next(
+                (
+                    fact.value
+                    for fact in facts
+                    if fact.id in last.fact_ids and fact.metric == "amount"
+                ),
+                None,
+            )
+            if last.date is None or last.entry_id is None or not isinstance(amount, int):
+                raise ServiceError(409, "历史明细缺少分页位置，请重新查询")
+            scope = self.cursor.scope(
+                self.ledger.user_id, book_id, card.filters, page.sort, page.limit
+            )
+            cursor = self.cursor.encode(
+                scope,
+                page.sort,
+                {"date": last.date, "time": last.time, "id": last.entry_id, "amount": amount},
+                self.clock(),
+            )
+        result = await self.execute(
+            "page",
+            book_id,
+            "search_entries",
+            SearchArgs(filters=card.filters, sort=page.sort, limit=page.limit, cursor=cursor),
+        )
+        if result.error:
+            status = {"invalid_arguments": 422, "not_found": 404, "permission_denied": 403}
+            raise ServiceError(status.get(result.error.code, 503), result.error.detail)
+        return EntryPageV2(
+            card=result.cards[0], fact_refs=result.fact_refs, next_cursor=result.next_cursor
         )
 
     async def get_entry(self, call_id, book_id, args):

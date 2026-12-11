@@ -43,6 +43,7 @@ class ContextDraft:
     context: ChatContextV2
     notices: tuple[str, ...]
     budget_trial: BudgetTrialV2 | None = None
+    include_future_entries: bool = False  # 只由整月预算查询设置。
 
 
 def initial_context(month: str, *, today: date, max_days=366):
@@ -180,6 +181,7 @@ def apply_context_patch(
             result_refs=current.result_refs,
             summary=current.summary,
             summary_through_sequence=current.summary_through_sequence,
+            query=None if patch.reset else current.query,
         )
     except ValidationError:
         raise ServiceError(422, "上下文修改与筛选条件不匹配，请重新说明") from None
@@ -231,7 +233,7 @@ def completed_context(
 
 
 def model_context(state: ContextState, settings: Settings):
-    context = state.context.model_dump(mode="json", by_alias=True)
+    context = state.context.model_dump(mode="json", by_alias=True, exclude={"query"})
     recent = [
         {
             "id": str(turn.id),

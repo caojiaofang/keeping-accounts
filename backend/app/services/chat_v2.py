@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 
 import anyio
@@ -39,6 +40,10 @@ class ChatServiceV2:
         await self.store.fork_legacy(conversation_id, body)
         return await self.store.summary(body.id)
 
+    async def entry_page(self, conversation_id, turn_id, card_id, cursor):
+        book_id, card, facts = await self.store.entry_search_card(conversation_id, turn_id, card_id)
+        return await self.answer.loop.tools.next_entry_page(book_id, card, facts, cursor)
+
     async def _rate_limit(self):
         key = f"{self.settings.redis_key_prefix}assistant:chat-rate:{self.ledger.user_id}"
         try:
@@ -56,6 +61,12 @@ class ChatServiceV2:
     ):
         body = SendMessageV2.model_validate(body.model_dump())
         deadline = asyncio.get_running_loop().time() + self.settings.chat_timeout_seconds
+        start = time.monotonic()
+
+        async def progress(text):
+            if emit:
+                await emit("status", {"text": text})
+
         try:
             async with asyncio.timeout_at(deadline):
                 cached = await self.store.existing(conversation_id, body)
@@ -70,17 +81,17 @@ class ChatServiceV2:
                     if state.version >= 100:
                         raise ServiceError(409, "此会话已有一百轮问答，请开始新对话")
                     await self._rate_limit()
-                    if emit:
-                        await emit("status", {"text": "正在准备回答…"})
-                    ready = await self.answer.run(conversation_id, body)
+                    ready = await self.answer.run(conversation_id, body, progress if emit else None)
                     if ready.preview.completeness == "partial":
                         ready.preview.suggestions = []
+                    first_result_ms = round((time.monotonic() - start) * 1000)
                     if emit:
                         await self.answer.loop._current(
                             conversation_id, ready.draft.expected_version
                         )
                         preview = ready.preview.model_dump(mode="json", by_alias=True)
                         # 快照是完整替换；正文仅发送已经验证完毕的完整段落。
+                        first_result_ms = round((time.monotonic() - start) * 1000)
                         await emit("snapshot", {**preview, "answer": ""})
                         paragraphs = ready.preview.answer.splitlines(keepends=True)
                         for paragraph in paragraphs:
@@ -93,8 +104,17 @@ class ChatServiceV2:
                         )
                         await emit("snapshot", preview)
                         await emit("status", {"text": "正在保存本轮回答…"})
+                    saving_at = time.monotonic()
                     async with asyncio.timeout_at(min(deadline, ready.deadline)):
-                        return await self.store.save_turn(ready.draft, body, ready.preview)
+                        turn = await self.store.save_turn(ready.draft, body, ready.preview)
+                    logger.info(
+                        "chat_v2_turn first_result_ms=%d save_ms=%d total_ms=%d completeness=%s",
+                        first_result_ms,
+                        round((time.monotonic() - saving_at) * 1000),
+                        round((time.monotonic() - start) * 1000),
+                        turn.completeness,
+                    )
+                    return turn
         except TimeoutError:
             raise ServiceError(504, "本轮分析超时，请缩小范围后重试") from None
         except SQLAlchemyError:

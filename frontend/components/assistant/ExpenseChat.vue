@@ -6,16 +6,27 @@ import { analysisQuestions, buildDemoAnalysis } from '@/common/mock/assistant'
 import type { AnalysisResult, AnalysisTopic } from '@/common/mock/assistant'
 import { useLedgerStore } from '@/store/ledger'
 import { isV2Turn, useChatStore } from '@/store/chat'
-import type { FactRefV2, ResultCardV2, SuggestionV2 } from '@/common/types/chat-v2'
+import type { AnswerPreviewV2, EntryFilterV2, FactRefV2, ResultCardV2, SuggestionV2 } from '@/common/types/chat-v2'
 import { followsLatest } from '@/common/services/chat-scroll'
-import { filterConditions } from '@/common/services/chat-card'
+import { filterConditions, filterDescriptions } from '@/common/services/chat-card'
 import { money, monthLabel } from '@/common/utils/format'
 
 defineOptions({ options: { virtualHost: true } })
 const props = defineProps<{ month: string; active: boolean }>()
 const store = useLedgerStore()
 const categories = computed(() => [...store.categoriesFor(store.activeBookId, 'expense'), ...store.categoriesFor(store.activeBookId, 'income')])
-interface Message { id: number | string; role: 'user' | 'assistant'; text: string; result?: AnalysisResult; bookName?: string; cards?: ResultCardV2[]; facts?: FactRefV2[]; completeness?: 'complete' | 'partial'; missing?: string[] }
+const bookCategories = computed(() => store.customCategories.filter(item => item.bookId === store.activeBookId))
+interface Message {
+  id: number | string; role: 'user' | 'assistant'; text: string; result?: AnalysisResult; bookName?: string
+  turnId?: string; cards?: ResultCardV2[]; facts?: FactRefV2[]; appliedFilters?: EntryFilterV2 | null
+  completeness?: 'complete' | 'partial'; missing?: string[]
+}
+function answerFields(answer: AnswerPreviewV2) {
+  return {
+    cards: answer.cards, facts: answer.factRefs, completeness: answer.completeness,
+    missing: answer.missing, appliedFilters: answer.appliedFilters,
+  }
+}
 interface Question { text: string; topic?: AnalysisTopic; categoryId?: string; suggestion?: SuggestionV2 }
 const demoMessages = ref<Message[]>([])
 const chat = useChatStore()
@@ -27,10 +38,10 @@ const blocked = computed(() => busy.value || (!!store.accountId && (!!chat.pendi
 const messages = computed<Message[]>(() => store.accountId ? [
   ...chat.turns.flatMap(turn => [
     { id: `${turn.id}-user`, role: 'user' as const, text: turn.text },
-    { id: `${turn.id}-assistant`, role: 'assistant' as const, text: turn.answer, result: isV2Turn(turn) ? undefined : turn.result, bookName: store.activeBook.name, ...(isV2Turn(turn) ? { cards: turn.cards, facts: turn.factRefs, completeness: turn.completeness, missing: turn.missing } : {}) },
+    { id: `${turn.id}-assistant`, role: 'assistant' as const, text: turn.answer, result: isV2Turn(turn) ? undefined : turn.result, bookName: store.activeBook.name, ...(isV2Turn(turn) ? { ...answerFields(turn), turnId: turn.id } : {}) },
   ]),
   ...(chat.pending ? [{ id: chat.pending.id, role: 'user' as const, text: chat.pending.text }] : []),
-  ...(chat.preview ? [{ id: 'stream-preview', role: 'assistant' as const, text: chat.preview.answer, result: 'schemaVersion' in chat.preview ? undefined : chat.preview.result, bookName: store.activeBook.name, ...('schemaVersion' in chat.preview ? { cards: chat.preview.cards, facts: chat.preview.factRefs, completeness: chat.preview.completeness, missing: chat.preview.missing } : {}) }] : []),
+  ...(chat.preview ? [{ id: 'stream-preview', role: 'assistant' as const, text: chat.preview.answer, result: 'schemaVersion' in chat.preview ? undefined : chat.preview.result, bookName: store.activeBook.name, ...('schemaVersion' in chat.preview ? answerFields(chat.preview) : {}) }] : []),
 ] : demoMessages.value)
 let loadedScope = ''
 const input = ref('')
@@ -40,6 +51,7 @@ const viewportHeight = ref(0)
 const instance = getCurrentInstance()
 let previousTop = 0
 const focusCategory = ref<string>()
+const entryMonthQuestion = computed(() => `${monthLabel(props.month)}的花费主要集中在哪？`)
 const sequence = ref(0)
 const lastRankingCategory = ref('food')
 const rankingCategory = computed(() => {
@@ -67,7 +79,11 @@ const suggestions = computed<Question[]>(() => store.accountId && chat.protocol 
   { text: '列出超过200元的消费', topic: 'large' as const, categoryId: undefined },
   { text: '有哪些支出可以减少？', topic: 'advice' as const, categoryId: undefined },
 ] : [
-  ...analysisQuestions.map(item => ({ ...item, categoryId: item.topic === 'details' ? 'food' : undefined })),
+  ...analysisQuestions.map(item => ({
+    ...item,
+    text: store.accountId && chat.protocol === 'v2' && item.topic === 'overview' ? entryMonthQuestion.value : item.text,
+    categoryId: item.topic === 'details' ? 'food' : undefined,
+  })),
   ...(store.accountId ? [{ text: '每月预算怎么安排比较合适？' }] : []),
   ...(store.accountId && chat.protocol === 'v2' ? [{ text: '本月预算还剩多少？' }] : []),
   ...(store.accountId && chat.protocol === 'v2' ? [{ text: '今天花了多少？' }] : []),
@@ -80,14 +96,22 @@ const scopeLabel = computed(() => {
 const activeConditions = computed(() => {
   const context = chat.contextV2
   if (!store.accountId || !context || chat.legacyReadonly) return []
-  const customCategories = store.customCategories.filter(item => item.bookId === store.activeBookId)
-  const conditions = filterConditions(context.filters, store.activeBook, customCategories)
+  const conditions = filterConditions(context.filters, store.activeBook, bookCategories.value)
   if (context.previousRange) conditions.push({
     label: `上期：${context.previousRange.start} 至 ${context.previousRange.end}`,
     question: '取消比较区间筛选',
   })
   return conditions
 })
+const showEntryMonth = computed(() => store.accountId && chat.protocol === 'v2' && messages.value.length
+  && !chat.legacyReadonly && (activeConditions.value.length
+    || chat.contextV2?.filters.dateRange.start !== `${props.month}-01`
+    || !chat.contextV2?.filters.dateRange.end.startsWith(props.month)))
+function answerScope(filters: EntryFilterV2) {
+  const { start, end } = filters.dateRange
+  const dates = start === end ? start : `${start} 至 ${end}`
+  return [dates, ...filterDescriptions(filters, store.activeBook, bookCategories.value)].join(' · ')
+}
 watch(() => activeConditions.value.length, measureViewport, { flush: 'post' })
 async function removeCondition(question: string) {
   if (blocked.value) return
@@ -135,16 +159,16 @@ async function loadEarlier() {
   await nextTick()
   if (first !== undefined) anchor.value = `chat-message-${first}`
 }
-function openEntry(message: Message, card: ResultCardV2, entryId: string) {
-  if (message.id === 'stream-preview' || !card.rows.some(row => row.entryId === entryId)) return
+function openEntry(message: Message, entryId: string) {
+  if (!message.turnId) return
   uni.navigateTo({ url: `/pages/entry/index?id=${encodeURIComponent(entryId)}&bookId=${encodeURIComponent(store.activeBookId)}` })
 }
 // 只有回答内容变化才跟随到底部，等待阶段的状态文字不重复触发定位。
 watch(() => [chat.preview, chat.preview?.answer, chat.turns.length], () => { void scrollToBottom() })
 async function ask(text: string, topic?: AnalysisTopic, categoryId?: string) {
   if (store.accountId) {
-    if (busy.value || !text.trim()) return
-    input.value = ''
+    if (blocked.value || !text.trim()) return
+    if (text === input.value) input.value = ''
     const task = chat.send(text)
     void scrollToBottom(true)
     await task
@@ -203,9 +227,11 @@ async function continueLegacy() { if (await chat.startFromLegacy()) { historyOpe
         <view v-if="!messages.length && !busy" class="chat-welcome"><view class="assistant-mark"><AppIcon name="leaf" :size="53" light /></view><text class="welcome-title">钱花在哪，一起聊清楚。</text><text class="welcome-copy">{{ store.accountId ? '可以查账，也可以聊聊哪些开支值得留、预算怎么安排。' : '从一笔早餐，到一个月的生活，让每笔记录都有回响。' }}</text><view class="welcome-scope"><AppIcon name="book" :size="27" /><text>当前账本「{{ store.activeBook.name }}」</text></view><view class="suggested-title">可以从这些问题开始</view><button v-for="question in suggestions" :key="question.text" class="welcome-question" :disabled="blocked" @tap="ask(question.text, question.topic, question.categoryId)"><text>{{ question.text }}</text><AppIcon name="arrow" :size="26" /></button><text class="welcome-note">{{ store.accountId ? '按需读取当前账本，对话保存在云端；模型会收到必要的统计或明细，按人查询时还会使用相关记账人信息。' : '体验模式根据当前账本演示分析；微信登录后支持自由提问和历史对话。' }}</text></view>
         <view v-for="message in messages" :id="`chat-message-${message.id}`" :key="message.id" class="message" :class="message.role">
           <view v-if="message.role === 'assistant'" class="message-author"><view class="small-mark"><AppIcon name="leaf" :size="24" light /></view><text>墨记助手</text><text class="local-answer">{{ store.accountId ? '智能分析' : '本地演示' }}</text></view>
-          <view class="message-bubble"><text class="message-text" selectable>{{ message.text }}</text>
+          <view class="message-bubble">
+            <text v-if="message.appliedFilters" class="message-scope">{{ answerScope(message.appliedFilters) }}</text>
+            <text class="message-text" selectable>{{ message.text }}</text>
             <view v-if="message.completeness === 'partial'" class="partial-note"><text>部分完成</text><text v-for="(reason, index) in message.missing" :key="index">{{ reason }}</text></view>
-            <ResultCard v-for="card in message.cards" :key="card.id" :card="card" :facts="message.facts || []" :book="store.activeBook" :custom-categories="store.customCategories.filter(category => category.bookId === store.activeBookId)" :partial="message.completeness === 'partial'" :interactive="message.id !== 'stream-preview'" @open="openEntry(message, card, $event)" />
+            <ResultCard v-for="card in message.cards" :key="card.id" :card="card" :facts="message.facts || []" :book="store.activeBook" :custom-categories="bookCategories" :partial="message.completeness === 'partial'" :interactive="!!message.turnId" :load-page="message.turnId && card.entrySearch ? cursor => chat.loadEntryPage(message.turnId!, card.id, cursor) : undefined" @open="openEntry(message, $event)" />
             <view v-if="message.result" class="answer-card">
               <text class="answer-scope">{{ message.bookName }} · {{ message.result.scope }}</text><text class="answer-title">{{ message.result.title }}</text>
               <view class="answer-total"><text class="answer-currency">¥</text><text class="answer-value number">{{ money(message.result.total) }}</text><text class="answer-count">{{ message.result.count }} 笔{{ message.result.entryType === 'income' ? '收入' : '支出' }}</text></view>
@@ -224,14 +250,16 @@ async function continueLegacy() { if (await chat.startFromLegacy()) { historyOpe
     <view v-if="!following && messages.length" class="latest-bar"><button @tap="scrollToBottom(true)">回到最新内容</button></view>
     </view>
     <view class="chat-composer">
-      <scroll-view v-if="activeConditions.length" scroll-x class="active-conditions" aria-label="当前筛选条件">
+      <scroll-view v-if="activeConditions.length || showEntryMonth" scroll-x class="active-conditions" aria-label="查询范围和筛选条件">
         <view class="condition-list">
+          <button v-if="showEntryMonth" class="condition condition-action" :disabled="blocked" @tap="ask(entryMonthQuestion)">查{{ monthLabel(props.month) }}</button>
+          <button v-if="activeConditions.length" class="condition condition-action" :disabled="blocked" @tap="removeCondition('清空筛选')">清空筛选</button>
           <button v-for="condition in activeConditions" :key="condition.question" class="condition" :aria-label="`${condition.label}，点击移除`" :disabled="blocked" @tap="removeCondition(condition.question)">
             <text>{{ condition.label }}</text><AppIcon name="close" :size="21" />
           </button>
         </view>
       </scroll-view>
-      <view class="compose-box"><view class="chat-input-wrap"><textarea v-model="input" class="chat-input" :placeholder="store.accountId ? '问问收支，或聊聊怎么花更合适' : '问问这月的花费，或点选示例问题'" :disabled="blocked" :maxlength="200" auto-height :disable-default-padding="true" :adjust-position="true" :cursor-spacing="24" confirm-type="send" @keyboardheightchange="measureViewport" @linechange="measureViewport" @confirm="ask(input)" /></view><button class="send-message" :disabled="blocked || !input.trim()" aria-label="发送消息" @tap="ask(input)"><AppIcon name="arrow" :size="31" light /></button></view><text class="composer-note">{{ store.accountId ? '收支以账单为准，消费建议供参考' : '基于已记录的账单分析，实际收支以你的核对为准' }}</text>
+      <view class="compose-box"><view class="chat-input-wrap"><textarea v-model="input" class="chat-input" :placeholder="store.accountId ? '问问收支，或聊聊怎么花更合适' : '问问这月的花费，或点选示例问题'" :disabled="blocked" :maxlength="200" auto-height :disable-default-padding="true" :adjust-position="true" :cursor-spacing="24" confirm-type="send" @keyboardheightchange="measureViewport" @linechange="measureViewport" @confirm="ask(input)" /></view><button v-if="store.accountId && chat.sending && chat.pending" class="stop-analysis" @tap="chat.stop()">停止分析</button><button v-else class="send-message" :disabled="blocked || !input.trim()" aria-label="发送消息" @tap="ask(input)"><AppIcon name="arrow" :size="31" light /></button></view><text class="composer-note">{{ store.accountId ? '收支以账单为准，消费建议供参考' : '基于已记录的账单分析，实际收支以你的核对为准' }}</text>
     </view>
     <view v-if="historyOpen" class="sheet-mask" @tap="historyOpen = false"><view class="sheet" @tap.stop><view class="sheet-handle" /><view class="between"><text class="sheet-title">最近的分析对话</text><button class="icon-button" aria-label="关闭历史对话" @tap="historyOpen = false"><AppIcon name="close" :size="30" /></button></view><button v-if="chat.protocol === 'v2'" class="older-turns" :disabled="busy" @tap="switchHistory">{{ legacyTab ? '返回新版对话' : '查看入口月份的旧版对话' }}</button><scroll-view scroll-y class="history-list"><button v-for="item in historyItems" :key="item.id" class="history-item" :disabled="busy" @tap="chooseHistory(item.id)"><text>{{ item.title }}</text><text>{{ monthLabel('initialMonth' in item ? item.initialMonth : item.month) }}</text></button><text v-if="!historyItems.length" class="chat-status">当前范围还没有已保存的对话</text></scroll-view><text class="welcome-note">{{ chat.protocol === 'v2' && !legacyTab ? '展示当前账本最近二十个对话，包含不同入口月份' : '展示当前账本及入口月份最近二十个对话' }}</text></view></view>
   </view>
@@ -242,6 +270,7 @@ async function continueLegacy() { if (await chat.startFromLegacy()) { historyOpe
 .condition-list { display: inline-flex; align-items: center; gap: 10rpx; }
 .condition { display: flex; align-items: center; gap: 7rpx; max-width: 415rpx; padding: 7rpx 13rpx; border-radius: 14rpx; color: #285e4e; background: #e8f0ea; font-size: 21rpx; }
 .condition text { overflow: hidden; text-overflow: ellipsis; }
+.condition-action { padding: 9rpx 16rpx; background: #fff; border: 1rpx solid #d2e0d6; }
 .chat-status { padding: 20rpx 0; font-size: 23rpx; color: #77927e; }
 .partial-note { display: flex; flex-direction: column; gap: 8rpx; margin-top: 16rpx; font-size: 22rpx; color: #946449; }
 .chat-error { padding: 20rpx; margin-bottom: 24rpx; border-radius: 16rpx; background: #f8eee5; font-size: 24rpx; color: #946449; }
@@ -275,6 +304,7 @@ async function continueLegacy() { if (await chat.startFromLegacy()) { historyOpe
 .message-bubble { background: #fff; padding: 24rpx; border-radius: 4rpx 24rpx 24rpx 24rpx; }
 .user .message-bubble { max-width: 89%; background: #dfece3; border-radius: 24rpx 4rpx 24rpx 24rpx; padding: 19rpx 25rpx; }
 .message-text { font-size: 27rpx; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
+.message-scope { display: block; color: #496c57; font-size: 22rpx; line-height: 1.55; padding-bottom: 12rpx; }
 .message-author { display: flex; align-items: center; gap: 10rpx; margin-bottom: 13rpx; color: #6c8874; font-size: 21rpx; }
 .small-mark { display: flex; align-items: center; justify-content: center; width: 38rpx; height: 38rpx; border-radius: 12rpx 12rpx 12rpx 3rpx; background: #376b51; }
 .local-answer { margin-left: auto; font-size: 19rpx; color: #a5afa7; }
@@ -307,5 +337,6 @@ async function continueLegacy() { if (await chat.startFromLegacy()) { historyOpe
 .chat-input { display: block; width: 100%; min-width: 0; min-height: 40rpx; max-height: 160rpx; font-size: 25rpx; line-height: 40rpx; padding: 0; }
 .send-message { width: 62rpx; height: 62rpx; display: flex; align-items: center; justify-content: center; background: #285e4e; border-radius: 18rpx; flex-shrink: 0; }
 .send-message[disabled] { background: #bdcfc2; }
+.stop-analysis { flex-shrink: 0; height: 62rpx; padding: 0 17rpx; border: 1rpx solid #bed1c3; border-radius: 18rpx; color: #285e4e; font-size: 23rpx; }
 .composer-note { display: block; font-size: 18rpx; text-align: center; margin-top: 12rpx; color: #9eaaa1; }
 </style>

@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from pydantic import SecretStr
 from redis.exceptions import RedisError
 from sqlalchemy import func, select, update
 from test_analysis_v2_queries import data as data
@@ -73,8 +74,8 @@ def events(response):
 
 
 @asynccontextmanager
-async def scenario(data, steps=None, *, enabled=True):
-    settings = configured(data, chat_v2_enabled=enabled)
+async def scenario(data, steps=None, *, enabled=True, **settings_updates):
+    settings = configured(data, chat_v2_enabled=enabled, **settings_updates)
     script = Script(settings, steps or [])
     redis = MemoryRedis()
     app = create_app(settings)
@@ -322,6 +323,104 @@ def test_month_comparison_explains_increases_with_one_bill_per_category(context_
             assert [row["entryId"] for row in examples["rows"]] == [
                 str(context_data.ids[key]) for key in ("decoy", "coffee", "combo")
             ]
+            assert not script.requests
+
+    asyncio.run(exercise())
+
+
+def test_explicit_dates_clear_scope_and_filter_edits_keep_ranking(context_data, monkeypatch):
+    monkeypatch.setattr(chat_v2, "business_today", lambda: date(2026, 10, 27))
+
+    async def exercise():
+        async with scenario(context_data) as (client, script, _, _):
+            cid = await new_conversation(client, context_data)
+            path = f"{BASE}/conversations/{cid}/messages/stream"
+
+            async def ask(question):
+                result = events(await client.post(path, json=message(question)))[-1]
+                assert result["event"] == "done", result
+                return result["data"]
+
+            await ask("本月餐饮花了多少？")
+            await ask("只看微信")
+            followup = await ask("那昨天花了多少呢？")
+            assert followup["appliedFilters"]["accounts"] == ["微信"]
+            assert followup["appliedFilters"]["categoryIds"] == ["food"]
+            standalone = await ask("昨天花了多少？")
+            assert standalone["appliedFilters"]["accounts"] == []
+            assert standalone["appliedFilters"]["categoryIds"] == []
+
+            await ask("本月前三大支出")
+            ranked = await ask("只看微信")
+            assert ranked["cards"][0]["title"] == "金额最高的三笔支出"
+            cleared = await ask("清空筛选")
+            assert cleared["cards"][0]["title"] == "金额最高的三笔支出"
+            assert cleared["appliedFilters"]["accounts"] == []
+            assert cleared["cards"][0]["rows"] != ranked["cards"][0]["rows"]
+
+            month = await ask("2026年9月的花费主要集中在哪？")
+            assert month["appliedFilters"]["dateRange"] == {
+                "start": "2026-09-01",
+                "end": "2026-09-30",
+            }
+            assert not script.requests
+
+    asyncio.run(exercise())
+
+
+def test_saved_detail_paginates_without_model_or_new_turn(context_data, monkeypatch):
+    monkeypatch.setattr(chat_v2, "business_today", lambda: date(2026, 10, 27))
+    data = context_data
+    data.session.add_all(
+        LedgerEntry(
+            id=uuid4(),
+            book_id=data.books["shared"],
+            created_by=data.users["owner"],
+            type="expense",
+            category_id="food",
+            amount=index + 100,
+            date=date(2026, 10, 20),
+            account="微信",
+        )
+        for index in range(44)
+    )
+    data.session.commit()
+
+    async def exercise():
+        key = SecretStr("local-entry-page-key")
+        async with scenario(data, chat_v2_cursor_secret=key) as (client, script, _, _):
+            cid = await new_conversation(client, data)
+            base = f"{BASE}/conversations/{cid}"
+            stream = f"{base}/messages/stream"
+            summary = events(await client.post(stream, json=message("本月餐饮花了多少？")))[-1]
+            suggestion = next(
+                item
+                for item in summary["data"]["suggestions"]
+                if item["text"] == "查看匹配账单明细"
+            )
+            frames = events(
+                await client.post(
+                    stream, json={**message(suggestion["text"]), "suggestionId": suggestion["id"]}
+                )
+            )
+            assert frames[-1]["event"] == "done", frames[-1]
+            detail = frames[-1]["data"]
+            card = detail["cards"][0]
+            assert card["entrySearch"] == {"sort": "date_desc", "limit": 20}
+            path = f"{base}/turns/{detail['id']}/cards/{card['id']}/entries"
+            second = (await client.post(path, json={})).json()
+            third = (await client.post(path, json={"cursor": second["nextCursor"]})).json()
+            all_rows = card["rows"] + second["card"]["rows"] + third["card"]["rows"]
+            assert len(all_rows) == len({row["entryId"] for row in all_rows}) == 45
+            assert third["nextCursor"] is None
+            assert all(row["categoryId"] == "food" for row in all_rows)
+            assert (await client.post(path, json={"cursor": "invalid"})).status_code == 422
+            assert (await client.get(base)).json()["turns"][-1]["sequence"] == 2
+
+            app = client._transport.app
+            foreign = LedgerService(StoreSession(data.session), data.users["member"])
+            app.dependency_overrides[get_ledger_service] = lambda: foreign
+            assert (await client.post(path, json={})).status_code == 404
             assert not script.requests
 
     asyncio.run(exercise())

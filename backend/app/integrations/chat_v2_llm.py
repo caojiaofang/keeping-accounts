@@ -2,6 +2,8 @@
 
 import copy
 import json
+import logging
+import time
 
 import httpx
 from pydantic import ValidationError
@@ -10,6 +12,8 @@ from app.core.errors import ServiceError
 from app.integrations.llm import LlmClient
 from app.schemas.chat_v2 import ContextPlanV2, FinishDecisionV2, ToolDecision
 from app.services.chat_v2_tools import ARGUMENTS
+
+logger = logging.getLogger(__name__)
 
 TOOL_DESCRIPTIONS = {
     "summarize_entries": "汇总当前账本的全部匹配记录，可按分类、日期、账户或记账人分组。",
@@ -83,6 +87,7 @@ class ChatModelV2:
         endpoint = "/responses" if settings.llm_api_mode == "responses" else "/chat/completions"
         if not settings.llm_api_key:
             raise ServiceError(503, "尚未配置智能记账服务，请先使用手动记账")
+        started = time.monotonic()
         try:
             async with self.llm.client.stream(
                 "POST",
@@ -107,6 +112,8 @@ class ChatModelV2:
             raise ServiceError(502, "智能助手连接中断，请稍后重试") from None
         except (ValueError, UnicodeError):
             raise ServiceError(502, "智能助手返回结果不完整，请稍后重试") from None
+        finally:
+            logger.info("chat_v2_model duration_ms=%d", round((time.monotonic() - started) * 1000))
 
 
 class ModelSessionV2:

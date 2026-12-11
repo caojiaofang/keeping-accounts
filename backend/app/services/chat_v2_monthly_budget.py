@@ -46,18 +46,14 @@ def _balance(amount, spent):
     return f"预算 {yuan(amount)}，已用 {yuan(spent)}，{balance}"
 
 
-async def _entry_card(service, book_id, month, today, title, *, item_id=None):
+async def _entry_card(service, book_id, month, title, *, item_id=None):
     start, end = month_bounds(month)
-    if start > today:
-        return [], []
     page = await service.entry_page(
-        book_id, month=month, item_id=item_id, unlinked_only=item_id is None, through=today, limit=5
+        book_id, month=month, item_id=item_id, unlinked_only=item_id is None, limit=5
     )
     if not page.entries:
         return [], []
-    bundle = Bundle(
-        "q1", EntryFilter(date_range=DateRange(start=start, end=min(end, today))), now_ms()
-    )
+    bundle = Bundle("q1", EntryFilter(date_range=DateRange(start=start, end=end)), now_ms())
     rows = []
     for linked in page.entries:
         entry = linked.entry
@@ -75,7 +71,7 @@ async def _entry_card(service, book_id, month, today, title, *, item_id=None):
                 time=entry.time,
             )
         )
-    note = "仅显示截至今天最近的五笔以内。点击账单可核对或编辑预算关联。"
+    note = "按整月已记账单统计，此处最多显示最近五笔。点击账单可核对或编辑预算关联。"
     return [bundle.card("entries", "entries", title, [], rows, note)], bundle.facts
 
 
@@ -115,7 +111,7 @@ async def monthly_budget_reply(
 
     if unlinked_query:
         answer = f"{label}未关联预算项目的支出共 {unlinked}，已计入当月总支出。"
-        cards, facts = await _entry_card(service, book_id, month, today, "未关联预算的账单")
+        cards, facts = await _entry_card(service, book_id, month, "未关联预算的账单")
     elif budget.totals is None:
         answer = f"{label}尚未设置月预算。已记支出 {yuan(spent)}，其中未关联预算项目 {unlinked}。"
     elif projects_query:
@@ -145,7 +141,7 @@ async def monthly_budget_reply(
             balance = _balance(item.monthly_amount, expenses.get(item.id, 0))
             answer = f"{label} · {name(item)}\n{balance}。"
             cards, facts = await _entry_card(
-                service, book_id, month, today, "该预算项目的账单", item_id=item.id
+                service, book_id, month, "该预算项目的账单", item_id=item.id
             )
     else:
         balance = _balance(budget.totals.expense_amount, spent)
@@ -161,7 +157,7 @@ async def monthly_budget_reply(
     if not unlinked_query and expenses.get(None):
         follow_ups.append(f"{month_name}哪些支出没关联预算？")
     return AnswerPreviewV2(
-        answer=answer,
+        answer=answer + "\n按整月已记账单统计。",
         completeness="complete",
         cards=cards,
         fact_refs=facts,

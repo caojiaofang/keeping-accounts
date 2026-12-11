@@ -73,6 +73,8 @@ def test_app_starts_without_external_services():
             "/api/v1/assistant/v2/conversations",
             "/api/v1/assistant/v2/conversations/{conversation_id}",
             "/api/v1/assistant/v2/conversations/{conversation_id}/messages/stream",
+            "/api/v1/assistant/v2/conversations/{conversation_id}"
+            "/turns/{turn_id}/cards/{card_id}/entries",
             "/api/v1/assistant/v2/legacy/conversations/{conversation_id}",
             "/api/v1/assistant/v2/legacy/conversations/{conversation_id}/fork",
             "/api/v1/books/{book_id}",
